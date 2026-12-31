@@ -180,6 +180,7 @@ namespace {
 			DisplayUi.reset();
 		}
 		Scene::old_instances.clear();
+		Scene::instance_ready = false;
 		Transition::instance().Reset();
 		AsyncHandler::ClearRequests();
 		AudioSeCache::Clear();

@@ -23,6 +23,18 @@
  	elseif(ANDROID AND ${PLAYER_TARGET_PLATFORM} MATCHES "^SDL.*$")
  		add_library(easyrpg_android
  			src/platform/android/android.cpp
+--- a/src/audio_resampler.cpp
++++ b/src/audio_resampler.cpp
+@@ -547,6 +547,9 @@
+ 		//ensure that the input buffer is not able to overrun
+ 		amount_of_samples_to_read = (input_samplesize > output_samplesize) ? (empty_buffer_space*output_samplesize) / input_samplesize : empty_buffer_space;
+ 
++		//A buffer that is still full gets no new frames
++		amount_of_samples_read = 0;
++
+ 		//Read as many frames as needed to refill the buffer (filled after the conversion to float)
+ 		if (amount_of_samples_to_read != 0) {
+ 			switch (output_format) {
 --- a/src/baseui.cpp
 +++ b/src/baseui.cpp
 @@ -28,6 +28,8 @@
@@ -34,6 +46,194 @@
  #elif defined(__3DS__)
  #  include "platform/3ds/ui.h"
  #elif defined(__vita__)
+--- a/src/exe_reader.cpp
++++ b/src/exe_reader.cpp
+@@ -244,7 +244,7 @@
+ 					dataent = resource_ofs + GetU32(dataent + 0x14);
+ 				}
+ 				uint32_t filebase = (GetU32(dataent) - resource_rva) + resource_ofs;
+-				uint32_t filesize = GetU32(dataent + 0x04);
++				uint32_t filesize = std::min<uint32_t>(GetU32(dataent + 0x04), corefile.GetSize());
+ 				Output::Debug("EXEReader: EXFONT resource found (DE {:#x}; {:#x}; len {:#x})", dataent, filebase, filesize);
+ 				return ExtractExFont(corefile, filebase, filesize);
+ 			}
+@@ -294,7 +294,7 @@
+ 							dataent = resource_ofs + GetU32(dataent + 0x14);
+ 						}
+ 						uint32_t filebase = (GetU32(dataent) - resource_rva) + resource_ofs;
+-						uint32_t filesize = GetU32(dataent + 0x04);
++						uint32_t filesize = std::min<uint32_t>(GetU32(dataent + 0x04), corefile.GetSize());
+ 						Output::Debug("EXEReader: {} resource found (DE {:#x}; {:#x}; len {:#x})", res_name, dataent, filebase, filesize);
+ 						std::vector<uint8_t> logo;
+ 						logo.resize(filesize);
+@@ -354,7 +354,7 @@
+ 				dataent = resource_ofs + GetU32(dataent + 0x14);
+ 			}
+ 			uint32_t filebase = (GetU32(dataent) - resource_rva) + resource_ofs;
+-			uint32_t filesize = GetU32(dataent + 0x04);
++			uint32_t filesize = std::min<uint32_t>(GetU32(dataent + 0x04), corefile.GetSize());
+ 
+ 			std::vector<uint8_t> version_info(filesize);
+ 			corefile.seekg(filebase, std::ios_base::beg);
+--- a/src/game_dynrpg.cpp
++++ b/src/game_dynrpg.cpp
+@@ -614,12 +614,18 @@
+ 		return;
+ 	}
+ 
++	// A damaged save must not ask for more bytes than the file has.
++	auto read_length = [&in]() {
++		uint32_t len = 0;
++		in.read((char *) &len, 4);
++		Utils::SwapByteOrder(len);
++		return in ? std::min<uint32_t>(len, in.GetSize() - in.GetPosition()) : 0;
++	};
++
+ 	while (!(in.eof() || in.fail())) {
+ 		// Read header length followed by header (Plugin Identifier)
+ 
+-		uint32_t len;
+-		in.read((char *) &len, 4);
+-		Utils::SwapByteOrder(len);
++		uint32_t len = read_length();
+ 
+ 		in_buffer.resize(len);
+ 		in.read((char*)in_buffer.data(), len);
+@@ -630,8 +636,7 @@
+ 		for (auto &plugin : plugins) {
+ 			if (strncmp((char*)in_buffer.data(), plugin->GetIdentifier().data(), len) == 0) {
+ 				// Chunk length
+-				in.read((char *) &len, 4);
+-				Utils::SwapByteOrder(len);
++				len = read_length();
+ 
+ 				if (len > 0) {
+ 					// Read chunk
+@@ -648,8 +653,7 @@
+ 
+ 		if (!have_one) {
+ 			// Skip this chunk, no plugin found
+-			in.read((char *) &len, 4);
+-			Utils::SwapByteOrder(len);
++			len = read_length();
+ 
+ 			in.seekg(len, std::ios::cur);
+ 		}
+--- a/src/game_map.cpp
++++ b/src/game_map.cpp
+@@ -367,6 +367,14 @@
+ 		Output::ErrorStr(lcf::LcfReader::GetError());
+ 	}
+ 
++	// The rest of the Player trusts that each tile of the map exists.
++	const auto tiles = int64_t{map->width} * map->height;
++	const int64_t lower_tiles = map->lower_layer.size();
++	const int64_t upper_tiles = map->upper_layer.size();
++	if (map->width <= 0 || map->height <= 0 || lower_tiles < tiles || upper_tiles < tiles) {
++		Output::Error("Loading of Map {} failed.\nThe file is damaged.", map_name);
++	}
++
+ 	return map;
+ }
+ 
+--- a/src/image_bmp.cpp
++++ b/src/image_bmp.cpp
+@@ -20,6 +20,7 @@
+ #include <cstdio>
+ #include <cstring>
+ #include <algorithm>
++#include <array>
+ #include <vector>
+ #include "output.h"
+ #include "image_bmp.h"
+@@ -120,28 +121,38 @@
+ 		return false;
+ 	}
+ 
+-	auto* palette = ptr;
++	// bitmap scan lines need to be aligned to 32 bit boundaries, add padding if needed
++	const size_t line_width = (hdr.depth == 4) ? (size_t(hdr.w) + 1) >> 1 : hdr.w;
++	const size_t line_stride = (line_width + 3) & ~size_t(3);
++	const size_t num_pixels = size_t(hdr.w) * hdr.h;
+ 
++	constexpr size_t max_pixels = 1 << 26;
++	if (hdr.w <= 0 || hdr.h <= 0 || num_pixels > max_pixels || ptr >= e || bits_offset >= len) {
++		Output::Warning("BMP file is damaged.");
++		return false;
++	}
++
++	// A copy, because the file can end inside the palette or a pixel can
++	// have a color after the end of it.
++	std::array<uint8_t, 256 * 4> palette = {};
++	std::copy_n(ptr, std::min<size_t>(palette.size(), e - ptr), palette.begin());
++
+ 	auto get_palette = [&](int idx) {
+-		return palette + idx * hdr.palette_size;
++		return palette.data() + idx * hdr.palette_size;
+ 	};
+ 
+ 	// Ensure no palette entry is an exact duplicate of the transparent color at #0
+ 	for (int i = 1; i < hdr.num_colors; i++) {
+ 		auto* p = get_palette(i);
+ 		if (p[0] == palette[0] && p[1] == palette[1] && p[2] == palette[2]) {
+-			// FIXME: Remove the need for this const_cast
+-			const_cast<uint8_t*>(p)[0] ^= 1;
++			p[0] ^= 1;
+ 		}
+ 	}
+ 
+ 	const uint8_t* src_pixels = &data[bits_offset];
+ 
+-	// bitmap scan lines need to be aligned to 32 bit boundaries, add padding if needed
+-	int line_width = (hdr.depth == 4) ? (hdr.w + 1) >> 1 : hdr.w;
+-	int padding = (-line_width)&3;
+-
+-	output.pixels = malloc(hdr.w * hdr.h * 4);
++	// Lines that are not in a file that is cut off stay empty.
++	output.pixels = calloc(num_pixels, 4);
+ 	if (!output.pixels) {
+ 		Output::Warning("Error allocating BMP pixel buffer.");
+ 		return false;
+@@ -149,7 +160,12 @@
+ 
+ 	uint8_t* dst = (uint8_t*) output.pixels;
+ 	for (int y = 0; y < hdr.h; y++) {
+-		const uint8_t* src = src_pixels + (vflip ? hdr.h - 1 - y : y) * (line_width + padding);
++		const size_t line_offset = (vflip ? hdr.h - 1 - y : y) * line_stride;
++		if (line_offset + line_width > len - bits_offset) {
++			dst += size_t(hdr.w) * 4;
++			continue;
++		}
++		const uint8_t* src = src_pixels + line_offset;
+ 		for (int x = 0; x < hdr.w; x += 2) {
+ 			uint8_t pix = *src++;
+ 			uint8_t pix2 = 0;
+--- a/src/image_xyz.cpp
++++ b/src/image_xyz.cpp
+@@ -36,7 +36,13 @@
+ 	uint16_t h = data[6] + (data[7] << 8);
+ 	uLongf src_size = len - 8;
+ 	Bytef* src_buffer = (Bytef*)&data[8];
+-	uLongf dst_size = 768 + (w * h);
++	const size_t num_pixels = size_t{w} * h;
++	// Deflate makes data at most 1032 times smaller.
++	if (num_pixels > src_size * 1032) {
++		Output::Warning("XYZ file is damaged.");
++		return false;
++	}
++	uLongf dst_size = 768 + num_pixels;
+ 	std::vector<Bytef> dst_buffer(dst_size);
+ 
+ 	int status = uncompress(&dst_buffer.front(), &dst_size, src_buffer, src_size);
+@@ -46,7 +52,7 @@
+ 	}
+ 	const uint8_t (*palette)[3] = (const uint8_t(*)[3]) &dst_buffer.front();
+ 
+-	output.pixels = malloc(w * h * 4);
++	output.pixels = malloc(num_pixels * 4);
+ 	if (!output.pixels) {
+ 		Output::Warning("Error allocating XYZ pixel buffer.");
+ 		return false;
 --- a/src/input_buttons_desktop.cpp
 +++ b/src/input_buttons_desktop.cpp
 @@ -16,7 +16,7 @@
@@ -45,6 +245,121 @@
  
  // Headers
  #include "input_buttons.h"
+--- a/src/maniac_patch.cpp
++++ b/src/maniac_patch.cpp
+@@ -1293,7 +1293,7 @@
+ 
+ 	while (!reader.Eof()) {
+ 		chunk.ID = reader.ReadInt();
+-		chunk.length = reader.ReadInt();
++		chunk.length = reader.ReadLength();
+ 		switch (chunk.ID) {
+ 			case 1: {
+ 				Game_Switches::Switches_t switches;
+--- a/src/midisequencer.cpp
++++ b/src/midisequencer.cpp
+@@ -45,6 +45,7 @@
+             d = fgetc(fp);
+             if(d == EOF){
+                 Output::Warning("Midi sequencer: {}", errtext);
++                return 0;
+             }
+             ret <<= 7;
+             ret |= (d & 0x7F);
+@@ -52,6 +53,20 @@
+         return ret;
+     }
+ 
++    // Reads up to length bytes, fewer when the file ends.
++    static std::string read_long_message(void* fp, int(*fgetc)(void*), int first, uint_least32_t length)
++    {
++        std::string ret(1, static_cast<char>(first));
++        while(ret.size() <= length){
++            int d = fgetc(fp);
++            if(d == EOF){
++                break;
++            }
++            ret += static_cast<char>(d);
++        }
++        return ret;
++    }
++
+     inline bool operator<(const midi_message& a, const midi_message& b)
+     {
+         return a.time < b.time;
+@@ -96,7 +111,7 @@
+         int b3 = fgetc(fp);
+         if(b0 == 0x4D && b1 == 0x54 && b2 == 0x68 && b3 == 0x64){
+             load_smf(fp, fgetc);
+-            result = true;
++            result = !messages.empty();
+         }else{
+             Output::Warning("Midi sequencer: unsupported format");
+         }
+@@ -320,6 +335,10 @@
+             int l1 = fgetc(fp);
+             int l2 = fgetc(fp);
+             int l3 = fgetc(fp);
++            if(l3 == EOF){
++                Output::Warning("Midi sequencer: unexpected EOF (track header)");
++                break;
++            }
+             uint_least32_t track_length = (static_cast<uint_least32_t>(l0) << 24)
+                                         | (static_cast<uint_least32_t>(l1) << 16)
+                                         | (l2 << 8)
+@@ -345,15 +364,17 @@
+                 }
+                 int param = fgetc(fp);
+                 --track_length;
++                if(param == EOF){
++                    // The next track stops the outer loop.
++                    track_length = 0;
++                    goto next_track;
++                }
+                 switch(param){
+                 case 0xF0:
+                     {
+                         int n = read_variable_value(fp, fgetc, &track_length, "unexpected EOF (sysex length)");
+-                        std::string s(n + 1, '\0');
+-                        s[0] = static_cast<char>(0xF0);
+-                        for(int i = 1; i <= n; ++i){
+-                            s[i] = static_cast<char>(fgetc(fp));
+-                        }
++                        std::string s = read_long_message(fp, fgetc, 0xF0, n);
++                        n = s.size() - 1;
+                         if(s[n] != '\xF7'){
+                             Output::Debug("Midi sequencer: missing sysex terminator");
+                             s += static_cast<char>(0xF7);
+@@ -385,11 +406,8 @@
+                         int type = fgetc(fp);
+                         --track_length;
+                         int n = read_variable_value(fp, fgetc, &track_length, "unexpected EOF (metaevent)");
+-                        std::string s(n + 1, '\0');
+-                        s[0] = static_cast<char>(type);
+-                        for(int i = 1; i <= n; ++i){
+-                            s[i] = static_cast<char>(fgetc(fp));
+-                        }
++                        std::string s = read_long_message(fp, fgetc, type, n);
++                        n = s.size() - 1;
+                         track_length -= n;
+                         msg.message = 0xFF | (long_messages.size() << 8);
+                         messages.push_back(msg);
+@@ -405,6 +423,7 @@
+                         case 0x54:
+                             if(n != 5){
+                                 Output::Warning("Midi sequencer: invalid SMTPE offset metaevent length");
++                                break;
+                             }
+                             if(msg.time == 0us && (division & 0x8000)){
+                                 int hour = static_cast<unsigned char>(s[1]);
+@@ -465,6 +484,7 @@
+             while(track_length > 0){
+                 if(fgetc(fp) == EOF){
+                     Output::Warning("Midi sequencer: unexpected EOF (tailer padding)");
++                    break;
+                 }
+                 --track_length;
+             }
 --- a/src/output.cpp
 +++ b/src/output.cpp
 @@ -31,6 +31,9 @@
@@ -90,6 +405,75 @@
  	Game_Clock::SetGameSpeedFactor(speed);
  
  	if (Main_Data::game_quit) {
+--- a/src/scene.cpp
++++ b/src/scene.cpp
+@@ -44,6 +44,7 @@
+ 
+ std::shared_ptr<Scene> Scene::instance;
+ std::vector<std::shared_ptr<Scene> > Scene::old_instances;
++bool Scene::instance_ready = false;
+ std::vector<std::shared_ptr<Scene> > Scene::instances;
+ const char Scene::scene_names[SceneMax][12] =
+ {
+@@ -144,8 +145,6 @@
+ }
+ 
+ void Scene::MainFunction() {
+-	static bool init = false;
+-
+ 	if (IsAsyncPending()) {
+ 		Player::Update(false);
+ 		return;
+@@ -159,7 +158,7 @@
+ 	// The continuation could have caused a new async wait condition, or
+ 	// it could have changed the scene.
+ 	if (!IsAsyncPending() && Scene::instance.get() == this) {
+-		if (!init) {
++		if (!instance_ready) {
+ 			auto prev_scene = Graphics::UpdateSceneCallback();
+ 			auto prev_scene_type = prev_scene ? prev_scene->type : Null;
+ 
+@@ -187,7 +186,7 @@
+ 
+ 			ScheduleTransitionIn(prev_scene_type);
+ 
+-			init = true;
++			instance_ready = true;
+ 			return;
+ 		} else {
+ 			Player::Update();
+@@ -208,7 +207,7 @@
+ 			TransitionOut(next_scene);
+ 		}
+ 
+-		init = false;
++		instance_ready = false;
+ 	}
+ }
+ 
+--- a/src/scene.h
++++ b/src/scene.h
+@@ -202,6 +202,9 @@
+ 	/** Old scenes, temporary save for deleting. */
+ 	static std::vector<std::shared_ptr<Scene> > old_instances;
+ 
++	/** Whether the current scene got its Start or Continue call. */
++	static bool instance_ready;
++
+ 	/** Contains name of the Scenes. For debug purposes. */
+ 	static const char scene_names[SceneMax][12];
+ 
+--- a/src/scene_file.cpp
++++ b/src/scene_file.cpp
+@@ -47,7 +47,7 @@
+ 	int sprite_height = 8;
+ 
+ 	Rect rect = Rect(40, (down ? 16 : sprite_height), 16, sprite_height);
+-	auto bitmap = Bitmap::Create(*(Cache::System()), rect);
++	auto bitmap = Bitmap::Create(*(Cache::SystemOrBlack()), rect);
+ 	auto sprite = std::unique_ptr<Sprite>(new Sprite());
+ 	sprite->SetVisible(false);
+ 	sprite->SetZ(Priority_Window + 2);
 --- a/src/system.h
 +++ b/src/system.h
 @@ -37,6 +37,9 @@
