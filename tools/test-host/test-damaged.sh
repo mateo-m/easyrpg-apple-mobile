@@ -3,8 +3,8 @@
 # Copyright (C) 2026 Mateo M. Additional terms apply: see ADDITIONAL-TERMS.md.
 
 # Runs small games, most of them damaged, on build/test-host, or on the host
-# that $1 gives. None may crash or hang, because a game shares the process
-# of its host.
+# that $1 gives. None may crash, hang or fill the memory, because a game
+# shares the process of its host.
 set -eu
 cd "$(dirname "$0")/../.."
 host=${1:-build/test-host}
@@ -31,7 +31,7 @@ game() {
 check() {
     # perl ends the host when a game hangs. macOS has no timeout command.
     if ! printf "start %s\n$3" "$work/$1" |
-        perl -e 'alarm 20; exec @ARGV' "$host" "$work/config" "$PWD/out/support/rtp" >"$work/log" 2>&1; then
+        /usr/bin/time -l perl -e 'alarm 20; exec @ARGV' "$host" "$work/config" "$PWD/out/support/rtp" >"$work/log" 2>&1; then
         echo "$1: the host crashed or hung"
         tail -5 "$work/log"
         exit 1
@@ -41,7 +41,12 @@ check() {
         tail -5 "$work/log"
         exit 1
     fi
-    echo "$1: ok"
+    memory=$(awk '/peak memory footprint/ { print int($1 / 1000000) }' "$work/log")
+    if [ "$memory" -gt 2000 ]; then
+        echo "$1: the host used $memory MB"
+        exit 1
+    fi
+    echo "$1: ok, $memory MB"
 }
 
 runs='^\[wait\] [1-9][0-9]* pictures'
@@ -88,14 +93,28 @@ number() {
     printf %s "$bytes"
 }
 
-# command <code> <level> [number...]: a command of an event
-command() {
+# text_command <code> <level> <text> [number...]: a command of an event
+text_command() {
     number "$1"
     number "$2"
-    shift 2
-    number 0
+    number ${#3}
+    printf %s "$3"
+    shift 3
     number $#
     for parameter; do number "$parameter"; done
+}
+
+# command <code> <level> [number...]: a command with no text
+command() {
+    code=$1
+    level=$2
+    shift 2
+    text_command "$code" "$level" '' "$@"
+}
+
+# repeat <count> <text>
+repeat() {
+    perl -e 'print $ARGV[1] x $ARGV[0]' -- "$1" "$2"
 }
 
 # chunk <number> <bytes>
@@ -160,3 +179,52 @@ check fast-taps '^\[ended\]' 'wait 2.5\nkey 81\nkey 81\nwait 0.5\nkey 40\nwait 1
 # Shift skips the logo of the second game before its title exists.
 game second-start "$database"
 check second-start "$runs" "wait 1\nstop\nstart $work/second-start\nwait 0.2\ndown 225\nwait 1\nup 225\nwait 1\n"
+
+# Maps 2 and 3 are the parents of each other, and map 1 is in map 2.
+game parent-loop "$database" "$(event "$(command 12010 0 1 0 0 0 0)")"
+printf '\012LcfMapTree\003\001\002\001\002\000\002\002\001\003\000\003\002\001\002\000\003\001\002\003\001\001\001\001\000' \
+    >"$work/parent-loop/RPG_RT.lmt"
+check parent-loop "$runs" "$new_game"'wait 1\n'
+
+# maniac <name> <commands>: a game with the Maniac Patch and one event
+maniac() {
+    game "$1" "$database" "$(event "$2")"
+    printf '[Game]\nEngine=rpg2k3e\n[Patch]\nManiac=1\n' >"$work/$1/EasyRPG.ini"
+}
+
+# An event adds the variables after 2147483647 to others.
+maniac far-variables "$(
+    command 3013 0 6 0 1 3 $max
+    command 3013 0 6 0 $max 1 1
+    command 3013 0 0 0 1 3 $max
+)"
+check far-variables "$runs" "$new_game"'wait 1\n'
+
+# An event fills all strings with 99999 letters, and joins 2147483647 of them.
+maniac long-strings "$(
+    text_command 3020 0 a 1 1 99999 0 0 99999 0
+    text_command 3020 0 a 0 1 0 2560 0 1 $max
+)"
+check long-strings "$runs" "$new_game"'wait 3\n'
+
+# An event reads a list of 100 ranges that have 9000001 numbers each.
+# shellcheck disable=SC2046 # Each word is a number.
+maniac long-ranges "$(command 10220 0 0 1 1 0 21 201 1678972952 $(repeat 100 '50397506 9000000 '))"
+check long-ranges "$runs" "$new_game"'wait 3\n'
+
+# An event negates a number 100000 times.
+maniac deep-expression "$(
+    for parameter in 10220 0 0 25006 0 1 1 0 21 25000; do number $parameter; done
+    repeat 25000 "$(number 404232216)"
+)"
+check deep-expression 'Expression has more than 1000 levels' "$new_game"'wait 1\n'
+
+# An event searches with 60000 groups inside each other.
+maniac deep-search "$(text_command 3020 0 "$(repeat 60000 '(')" 0 1 0 9 0 1 0)"
+check deep-search '^\[ended\] The game stopped because of an internal error' "$new_game"'wait 1\n'
+
+# An event reads the date of a save that has the day 1e300. The title does not
+# look for save 99, so its cursor stays on New Game.
+maniac wrong-date "$(command 3001 0 0 99 1 2 3 4 0 0 0 0 0 0)"
+printf '\013LcfSaveData\144\013\001\010\234\165\000\210\074\344\067\176\000\000' >"$work/wrong-date/Save99.lsd"
+check wrong-date 'has no valid date' "$new_game"'wait 1\n'

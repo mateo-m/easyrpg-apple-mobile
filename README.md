@@ -40,7 +40,7 @@ make SDK=macosx
 
 The results go to `out/`. Build one SDK at a time, because the builds share `build/src` and `out/support`. With `CCACHE=ccache`, the build compiles through ccache.
 
-`patches/easyrpg-player-host.patch` adds the `host` platform to EasyRPG Player, and limits what a damaged game file can do to it. The build applies it to a copy of the source, so `sources/easyrpg-player` stays at the released version. `patches/liblcf-damaged-files.patch` is applied to a copy of liblcf in the same way. It keeps a damaged game file from filling the memory or holding the game thread without end.
+`patches/easyrpg-player-host.patch` adds the `host` platform to EasyRPG Player. The build applies it to a copy of the source, so `sources/easyrpg-player` stays at the released version. `patches/liblcf-damaged-files.patch` is applied to a copy of liblcf in the same way. Both patches also stop the known cases where a damaged game file fills the memory, holds the game thread without end or crashes the game.
 
 ## Test
 

@@ -282,7 +282,19 @@
  				auto frame = &_state.stack[stack_no - 1];
  
  				// Note: It looks like for Battles, Maniacs doesn't give out any detailed interpreter
-@@ -5200,8 +5209,11 @@
+@@ -4565,6 +4574,11 @@
+ 
+ 	std::time_t t = lcf::LSD_Reader::ToUnixTimestamp(save->title.timestamp);
+ 	std::tm* tm = std::gmtime(&t);
++	if (!tm) {
++		Output::Debug("ManiacGetSaveInfo: Save {} has no valid date", save_number);
++		Main_Data::game_variables->Set(com.parameters[2], 8991230);
++		return true;
++	}
+ 
+ 	Main_Data::game_variables->Set(com.parameters[2], atoi(Utils::FormatDate(tm, Utils::DateFormat_YYMMDD).c_str()));
+ 	Main_Data::game_variables->Set(com.parameters[3], atoi(Utils::FormatDate(tm, Utils::DateFormat_HHMMSS).c_str()));
+@@ -5200,8 +5214,11 @@
  	if (!scene)
  		return true;
  
@@ -296,7 +308,7 @@
  			int tid = tile_index;
  			if (is_replace_range) {
  				// Calculate offset based on row-major order
-@@ -5246,7 +5258,7 @@
+@@ -5246,7 +5263,7 @@
  		int type = com.parameters[2];
  		int game_state_idx = ValueOrVariableBitfield(com.parameters[1], 0, com.parameters[3]);
  		int global_save_idx = ValueOrVariableBitfield(com.parameters[1], 1, com.parameters[4]);
@@ -305,7 +317,7 @@
  
  		if (operation == 4) {
  			// Copy from global save to game state
-@@ -5314,7 +5326,7 @@
+@@ -5314,7 +5331,7 @@
  
  	bool ignore_error = com.parameters.size() > 5 && com.parameters[5] != 0;
  
@@ -314,7 +326,17 @@
  		return true;
  	}
  
-@@ -6020,7 +6032,7 @@
+@@ -5641,7 +5658,8 @@
+ 			args[1] = ValueOrVariable(modes[1] % 2, args[1]);
+ 			args[2] = ValueOrVariable(modes[2], args[2]);
+ 
+-			while (args[2] > 0) {
++			args[2] = std::min<int>(args[2], Game_Variables::max_id);
++			while (args[2] > 0 && args[1] <= Game_Variables::max_id && op_string.size() < Game_Strings::max_total_size) {
+ 				if (modes[1] < 2) {
+ 					op_string += ToString(Main_Data::game_strings->Get(args[1]++));
+ 				} else {
+@@ -6020,7 +6038,7 @@
  	case ProcessingMode::Constant:
  	case ProcessingMode::Variable: {
  		int start_index = ValueOrVariable(static_cast<int>(processing_mode), com.parameters[2]);
@@ -323,7 +345,7 @@
  
  		for (int i = 0; i < length; ++i) {
  			values.push_back(Main_Data::game_variables->Get(start_index + i));
-@@ -6030,7 +6042,7 @@
+@@ -6030,7 +6048,7 @@
  	case ProcessingMode::Inline: {
  		int value_index = 5; // Start of the values
  		int mode_index = com.parameters[2]; // Mode of the values
@@ -332,7 +354,7 @@
  
  		for (int i = 0; i < length; ++i) {
  			// The mode is the typical 4 bit packing
-@@ -6045,7 +6057,7 @@
+@@ -6045,7 +6063,7 @@
  		break;
  	}
  	case ProcessingMode::Expression: {
@@ -664,7 +686,56 @@
  	struct Params {
 --- a/src/game_strings.cpp
 +++ b/src/game_strings.cpp
-@@ -335,6 +335,9 @@
+@@ -35,6 +35,27 @@
+ #include "json_helper.h"
+ #endif
+ 
++bool Game_Strings::AddSize(int64_t size) {
++	if (size > 0 && _total_size + size > max_total_size) {
++		if (_warnings > 0) {
++			Output::Debug("The strings have more than {} bytes!", max_total_size);
++			--_warnings;
++		}
++		return false;
++	}
++	_total_size += size;
++	return true;
++}
++
++static std::wregex MakeRegex(std::string_view text) {
++	auto expression = Utils::ToWideString(text);
++	// The standard library needs more stack for each group.
++	if (expression.size() > 1000) {
++		throw std::regex_error(std::regex_constants::error_complexity);
++	}
++	return std::wregex(expression);
++}
++
+ void Game_Strings::WarnGet(int id) const {
+ 	Output::Debug("Invalid read strvar[{}]!", id);
+ 	--_warnings;
+@@ -74,6 +95,9 @@
+ 		Set(params, string);
+ 		return Get(params.string_id);
+ 	}
++	if (!AddSize(string.size())) {
++		return it->second;
++	}
+ 	it->second += ToString(string);
+ 	return it->second;
+ }
+@@ -299,9 +323,8 @@
+ 
+ 	std::wsmatch match;
+ 	auto wbase = Utils::ToWideString(base);
+-	auto wexpr = Utils::ToWideString(expr);
+ 
+-	std::wregex r(wexpr);
++	auto r = MakeRegex(expr);
+ 
+ 	if (std::regex_search(wbase, match, r)) {
+ 		str_result = Utils::FromWideString(match.str());
+@@ -335,12 +358,18 @@
  	if (params.string_id <= 0) { params.string_id = 1; }
  	if (string_id_1 <= 0) {	string_id_1 = 1; }
  
@@ -674,7 +745,16 @@
  	// swap so that id_0 is < id_1
  	if (params.string_id > string_id_1) {
  		std::swap(params.string_id, string_id_1);
-@@ -358,6 +361,7 @@
+ 	}
+ 
+ 	for (int start = params.string_id; params.string_id <= string_id_1; params.string_id++) {
++		if (op <= 1 && _total_size + static_cast<int64_t>(string.size()) > max_total_size) {
++			break;
++		}
+ 		switch (op) {
+ 		case 0:  Asg(params, string); break;
+ 		case 1:  Cat(params, string); break;
+@@ -358,6 +387,7 @@
  
  std::string Game_Strings::PrependMin(std::string_view string, int min_size, char c) {
  	int len = Utils::UTF8Length(string);
@@ -682,19 +762,47 @@
  
  	if (min_size < 0) {
  		// Left adjust
+@@ -453,10 +483,9 @@
+ 	// std::regex only works with char and wchar, not char32
+ 	// For full Unicode support requires the w-API, even on non-Windows systems
+ 	auto wstr = Utils::ToWideString(str);
+-	auto wsearch = Utils::ToWideString(search);
+ 	auto wreplace = Utils::ToWideString(replace);
+ 
+-	std::wregex rexp(wsearch);
++	auto rexp = MakeRegex(search);
+ 
+ 	auto result = std::regex_replace(wstr, rexp, wreplace, flags);
+ 
 --- a/src/game_strings.h
 +++ b/src/game_strings.h
-@@ -52,6 +52,9 @@
+@@ -52,6 +52,12 @@
  	// currently only warns when ID <= 0
  	static constexpr int max_warnings = 10;
  
 +	/** A save has an entry for each lower ID too */
 +	static constexpr int max_id = 99'999;
 +
++	/** All strings of the game together, in bytes */
++	static constexpr int64_t max_total_size = 100'000'000;
++
  	struct Str_Params {
  		int string_id = 0, hex = 0, extract = 0;
  
-@@ -126,7 +129,7 @@
+@@ -113,10 +119,12 @@
+ 	void Set(Str_Params params, std::string_view string);
+ 	bool ShouldWarn(int id) const;
+ 	void WarnGet(int id) const;
++	bool AddSize(int64_t size);
+ 
+ 	Strings_t _strings;
+ 	mutable int _warnings = max_warnings;
+ 	int _size = -1;
++	int64_t _total_size = 0;
+ 
+ #ifdef HAVE_NLOHMANN_JSON
+ 	std::unordered_map<int, nlohmann::ordered_json> _json_cache;
+@@ -126,7 +134,7 @@
  };
  
  inline void Game_Strings::Set(Str_Params params, std::string_view string) {
@@ -703,6 +811,43 @@
  		return;
  	}
  
+@@ -136,6 +144,10 @@
+ 	}
+ 
+ 	auto it = _strings.find(params.string_id);
++	const int64_t old_size = it == _strings.end() ? 0 : it->second.size();
++	if (!AddSize(static_cast<int64_t>(ins_string.size()) - old_size)) {
++		return;
++	}
+ 	if (it == _strings.end()) {
+ 		if (ins_string.empty()) {
+ 			return;
+@@ -158,6 +170,9 @@
+ 	Clear();
+ 
+ 	_strings = std::move(s);
++	for (const auto& [index, value] : _strings) {
++		_total_size += value.size();
++	}
+ }
+ 
+ inline void Game_Strings::SetData(const std::vector<lcf::DBString>& s) {
+@@ -167,6 +182,7 @@
+ 	for (const auto& string: s) {
+ 		if (!s.empty()) {
+ 			_strings[i] = ToString(string);
++			_total_size += string.size();
+ 		}
+ 		++i;
+ 	}
+@@ -196,6 +212,7 @@
+ inline void Game_Strings::Clear() {
+ 	_strings = {};
+ 	_size = -1;
++	_total_size = 0;
+ 
+ #ifdef HAVE_NLOHMANN_JSON
+ 	_json_cache.clear();
 --- a/src/game_switches.cpp
 +++ b/src/game_switches.cpp
 @@ -31,7 +31,7 @@
@@ -777,7 +922,7 @@
  	auto& vv = _variables;
  	if (EP_UNLIKELY(last_id > static_cast<int>(vv.size()))) {
  		vv.resize(last_id, 0);
-@@ -181,8 +183,12 @@
+@@ -181,8 +183,15 @@
  }
  
  template <typename... Args>
@@ -788,11 +933,14 @@
 +	const int64_t first_a = first_id_a;
 +	const auto last_a = std::min<int64_t>({last_id_a, max_id, first_a + max_id - 1, first_a + max_id - first_id_b});
 +	last_id_a = static_cast<int>(std::max<int64_t>({last_a, first_a - 1, std::numeric_limits<int>::min()}));
++	if (last_id_a < first_id_a) {
++		return;
++	}
 +	const int last_id_b = static_cast<int>(first_id_b + last_id_a - first_a);
  	if (EP_UNLIKELY(ShouldWarn(first_id_a, last_id_a) || ShouldWarn(first_id_b, last_id_b))) {
  		Output::Debug(warn, first_id_a, last_id_a, first_id_b, last_id_b, args...);
  		--_warnings;
-@@ -254,12 +260,20 @@
+@@ -254,12 +263,20 @@
  }
  
  lcf::Span<const Var_t> Game_Variables::GetRange(int variable_id, int length) {
@@ -984,7 +1132,34 @@
  #include "input_buttons.h"
 --- a/src/maniac_patch.cpp
 +++ b/src/maniac_patch.cpp
-@@ -230,6 +230,11 @@
+@@ -116,6 +116,16 @@
+ 	};
+ 
+ 	bool global_save_opened = false;
++
++	// Limits for one command of a damaged game
++	constexpr int max_depth = 1000;
++	int depth = 0;
++	int64_t range_numbers_left = 0;
++
++	struct Nesting {
++		Nesting() { ++depth; }
++		~Nesting() { --depth; }
++	};
+ }
+ 
+ struct ProcessAssignmentRet {
+@@ -227,9 +237,21 @@
+ 		return { 0 };
+ 	}
+ 
++	Nesting nesting;
++	if (depth > max_depth) {
++		Output::Warning("Maniac: Expression has more than {} levels", max_depth);
++		it = end;
++		return { 0 };
++	}
++
  	auto op = static_cast<Op>(*it);
  	++it;
  
@@ -996,7 +1171,7 @@
  	auto eval1 = [&]() {
  		auto r = Process(it, end, ip, execute);
  		return r.empty() ? 0 : r[0];
-@@ -254,23 +259,23 @@
+@@ -254,23 +276,23 @@
  		return { 0 };
  	case Op::U8:
  	case Op::UX8:
@@ -1027,7 +1202,7 @@
  		uint32_t val = (u3 << 24) | (u2 << 16) | (u1 << 8) | u0;
  		return { static_cast<int32_t>(val) };
  	}
-@@ -311,16 +316,16 @@
+@@ -311,16 +333,16 @@
  		return res;
  	}
  	case Op::Array: {
@@ -1050,17 +1225,19 @@
  			auto elem = Process(it, end, ip, execute);
  			res.insert(res.end(), elem.begin(), elem.end());
  		}
-@@ -329,6 +334,9 @@
+@@ -329,6 +351,11 @@
  	case Op::Range: {
  		auto [first, second] = eval2();
  		std::vector<int> res;
-+		if (std::abs(int64_t{first} - second) > Game_Variables::max_id) {
++		const int64_t count = std::abs(int64_t{first} - second) + 1;
++		if (count > range_numbers_left) {
 +			return res;
 +		}
++		range_numbers_left -= count;
  		if (first <= second) {
  			for (int i = first; i <= second; ++i) {
  				res.push_back(i);
-@@ -569,8 +577,8 @@
+@@ -569,8 +596,8 @@
  		return cond != 0 ? res_true : res_false;
  	}
  	case Op::Function: {
@@ -1071,7 +1248,23 @@
  		if ((argc & 0x80) != 0) {
  			Output::Warning("Maniac: Expression func long args unsupported");
  			return { 0 };
-@@ -1077,7 +1085,7 @@
+@@ -776,6 +803,7 @@
+ 		ops.push_back(static_cast<int32_t>((uo & 0x00FF0000) >> 16));
+ 		ops.push_back(static_cast<int32_t>((uo & 0xFF000000) >> 24));
+ 	}
++	range_numbers_left = Game_Variables::max_id;
+ 	auto beg = ops.begin();
+ 	auto res = Process(beg, ops.end(), interpreter, true);
+ 	return res.empty() ? 0 : res[0];
+@@ -795,6 +823,7 @@
+ 		return {};
+ 	}
+ 
++	range_numbers_left = Game_Variables::max_id;
+ 	auto it = ops.begin();
+ 
+ 	std::vector<int32_t> results;
+@@ -1077,7 +1106,7 @@
  				break;
  			} else {
  				auto out_range = variables.GetWritableRange(dst_var_id, frame_rect.width);
@@ -1080,7 +1273,7 @@
  				src_row += px_per_row;
  				dst_var_id += frame_rect.width;
  				x += frame_rect.width;
-@@ -1293,7 +1301,7 @@
+@@ -1293,7 +1322,7 @@
  
  	while (!reader.Eof()) {
  		chunk.ID = reader.ReadInt();
@@ -1258,6 +1451,51 @@
  				}
  			}
  		}
+@@ -1060,6 +1073,35 @@
+ 	}
+ }
+ 
++// The game walks from a map up to the root (ID 0) to find music, a battle
++// background and more. Maps that are parents of each other have no end.
++static void CutMapTreeLoops() {
++	std::unordered_map<int, lcf::rpg::MapInfo*> maps;
++	for (auto& map : lcf::Data::treemap.maps) {
++		maps.emplace(map.ID, &map);
++	}
++	if (maps.count(0)) {
++		maps[0]->parent_map = 0;
++	}
++
++	std::unordered_map<int, int> start_that_saw;
++	for (auto& [start, first] : maps) {
++		auto* map = first;
++		while (start_that_saw.emplace(map->ID, start).second) {
++			auto parent = maps.find(map->parent_map);
++			if (parent == maps.end()) {
++				break;
++			}
++			auto seen = start_that_saw.find(map->parent_map);
++			if (seen != start_that_saw.end() && seen->second == start) {
++				map->parent_map = 0;
++				break;
++			}
++			map = parent->second;
++		}
++	}
++}
++
+ void Player::LoadDatabase() {
+ 	// Load lcf::Database
+ 	lcf::Data::Clear();
+@@ -1144,6 +1186,8 @@
+ 			FileExtGuesser::GuessAndAddLmuExtension(FileFinder::Game(), *meta, fileext_map);
+ 		}
+ 	}
++
++	CutMapTreeLoops();
+ }
+ 
+ void Player::LoadFonts() {
 --- a/src/scene.cpp
 +++ b/src/scene.cpp
 @@ -44,6 +44,7 @@
