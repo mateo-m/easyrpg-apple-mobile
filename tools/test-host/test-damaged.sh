@@ -78,10 +78,79 @@ check cut-map '^\[ended\] Loading of Map Map0001.lmu failed' "$new_game"
 game cut-moves "$database" "$map"'\121\022\001\001\005\016\001\001\051\012\014\001\040\201\001\001\001\000\000\000\000'
 check cut-moves '^\[ended\] Loading of Map Map0001.lmu failed' "$new_game"
 
-# An event of a map with one tile asks for a number with 2147483647 digits.
-one_tile='\002\001\001\003\001\001\107\002\000\000\110\002\020\047'
-game many-digits "$database" "$map$one_tile"'\121\037\001\001\005\032\001\001\041\001\003\063\001\017\064\017\317\046\000\000\002\207\377\377\377\177\001\000\000\000\000\000\000\000'
+# number <n>: the bytes of a number
+number() {
+    value=$1
+    bytes=$(printf '\\%03o' $((value & 127)))
+    while value=$((value >> 7)) && [ "$value" -gt 0 ]; do
+        bytes=$(printf '\\%03o' $((value & 127 | 128)))$bytes
+    done
+    printf %s "$bytes"
+}
+
+# command <code> <level> [number...]: a command of an event
+command() {
+    number "$1"
+    number "$2"
+    shift 2
+    number 0
+    number $#
+    for parameter; do number "$parameter"; done
+}
+
+# chunk <number> <bytes>
+chunk() {
+    number "$1"
+    # shellcheck disable=SC2059
+    number "$(printf "$2" | wc -c)"
+    printf %s "$2"
+}
+
+# event <commands> [trigger]: a map with one tile, and an event that starts
+# alone, or beside the hero with the trigger 4
+event() {
+    commands=$1'\000\000\000\000'
+    # shellcheck disable=SC2059
+    size=$(number "$(printf "$commands" | wc -c)")
+    page=$(chunk 33 "\\00${2:-3}")$(chunk 51 "$size")$(chunk 52 "$commands")'\000'
+    event=$(chunk 5 '\001\001'"$page")'\000'
+    printf %s "$map"'\002\001\001\003\001\001\107\002\000\000\110\002\020\047'
+    chunk 81 '\001\001'"$event"
+    printf %s '\000'
+}
+
+# An event asks for a number with 2147483647 digits.
+max=2147483647
+game many-digits "$database" "$(event "$(command 10150 0 $max 1)")"
 check many-digits '^\[wait\] 1[0-9][0-9] pictures' "$new_game"'wait 2\n'
+
+# An event changes the last of 2147483647 switches, variables and pictures,
+# has a branch at level 2147483647, and moves the hero with a list that ends
+# inside a file name.
+game huge-numbers "$database" "$(event "$(
+    command 10210 0 0 $max $max 0
+    command 10210 0 1 1 $max 0
+    command 10220 0 0 $max $max 0 0 1
+    command 10220 0 1 1 $max 0 0 1
+    command 12010 $max 0 1 0 0 0 0
+    command 11330 0 10001 8 0 0 34 135 255 255 255 127
+    command 11110 0 $max 0 0 0 0 100 0 0 100 100 100 100 0 0
+    command 11120 0 $max 0 0 0 0 100 0 0 100 100 100 100 0 0 0 0
+)")"
+check huge-numbers 'MovePicture: Picture id 2147483647 is too high' "$new_game"'wait 1\n'
+
+# An event calls the hero as if it were an event, then runs commands that
+# have no parameters.
+game wrong-commands "$database" "$(event "$(
+    command 12330 0 1 10001 1
+    for code in 10210 10220 10230 10810 10860 11110 11210 11330 11550 12010 12330; do command $code 0; done
+    command 11110 0 1 0 0 0 0 100 0 0 100 100 100 100 0 0
+)")"
+check wrong-commands "$runs" "$new_game"'wait 1\n'
+
+# An event goes to its own map each time the map starts.
+game teleport-loop "$database" "$(event "$(command 10810 0 1 0 0)" 4)"
+check teleport-loop "$runs" "$new_game"'wait 3\n'
 
 # Two taps of Down with no time between them go to the last line of the
 # title, which ends the game.

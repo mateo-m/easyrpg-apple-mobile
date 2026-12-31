@@ -28,6 +28,22 @@ diff --color -ru a/src/dbstring_struct.cpp b/src/dbstring_struct.cpp
  
  			ref.resize(index);
  		} else {
+diff --color -ru a/src/lcf/dbarray.h b/src/lcf/dbarray.h
+--- a/src/lcf/dbarray.h
++++ b/src/lcf/dbarray.h
+@@ -69,7 +69,11 @@
+ 		~DBArray() { destroy(); }
+ 
+ 		T& operator[](size_type i) { return data()[i]; }
+-		const T& operator[](size_type i) const { return data()[i]; }
++		/** A damaged command can have fewer parameters than its code needs. The missing ones are 0. */
++		const T& operator[](size_type i) const {
++			static const T missing{};
++			return i < size() ? data()[i] : missing;
++		}
+ 
+ 		T& front() { return (*this)[0]; }
+ 		const T& front() const { return (*this)[0]; }
 diff --color -ru a/src/lcf/reader_lcf.h b/src/lcf/reader_lcf.h
 --- a/src/lcf/reader_lcf.h
 +++ b/src/lcf/reader_lcf.h

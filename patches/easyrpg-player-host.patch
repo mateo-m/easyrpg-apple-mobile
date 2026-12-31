@@ -101,6 +101,25 @@
  
  			std::vector<uint8_t> version_info(filesize);
  			corefile.seekg(filebase, std::ios_base::beg);
+--- a/src/game_character.h
++++ b/src/game_character.h
+@@ -28,6 +28,7 @@
+ #include <lcf/rpg/eventpage.h>
+ #include <lcf/rpg/savemapeventbase.h>
+ #include "drawable.h"
++#include "map_data.h"
+ #include "utils.h"
+ 
+ /**
+@@ -1313,7 +1314,7 @@
+ }
+ 
+ inline int Game_Character::GetTileId() const {
+-	return HasTileSprite() ? GetSpriteIndex() : 0;
++	return HasTileSprite() ? Utils::Clamp(GetSpriteIndex(), 0, BLOCK_F_TILES - 1) : 0;
+ }
+ 
+ inline void Game_Character::SetSpriteHidden(bool hidden) {
 --- a/src/game_dynrpg.cpp
 +++ b/src/game_dynrpg.cpp
 @@ -614,12 +614,18 @@
@@ -145,9 +164,368 @@
  
  			in.seekg(len, std::ios::cur);
  		}
+--- a/src/game_interpreter.cpp
++++ b/src/game_interpreter.cpp
+@@ -352,7 +352,13 @@
+ 	return event_id;
+ }
+ 
++// The editor never gets near this level.
++static int LimitIndent(int indent) {
++	return std::clamp(indent, 0, 9999);
++}
++
+ uint8_t& Game_Interpreter::ReserveSubcommandIndex(int indent) {
++	indent = LimitIndent(indent);
+ 	auto& frame = GetFrame();
+ 
+ 	auto& path = frame.subcommand_path;
+@@ -374,6 +380,7 @@
+ 		return subcommand_sentinel;
+ 	}
+ 	auto& path = frame->subcommand_path;
++	indent = LimitIndent(indent);
+ 	if ((int)path.size() <= indent) {
+ 		return subcommand_sentinel;
+ 	}
+@@ -1328,7 +1335,7 @@
+ 		}
+ 		case 21:
+ 			// Expression (Maniac)
+-			value = ManiacPatch::ParseExpression(MakeSpan(com.parameters).subspan(6, com.parameters[5]), *this);
++			value = ManiacPatch::ParseExpression(ParameterSpan(com, 6, com.parameters[5]), *this);
+ 			break;
+ 		case 22: {
+ 			// Lerp (Maniac)
+@@ -3168,9 +3175,9 @@
+ 	Main_Data::game_pictures->Move(pic_id, params);
+ 
+ 	if (params.origin > 0) {
+-		auto& pic = Main_Data::game_pictures->GetPicture(pic_id);
+-		if (pic.IsRequestPending()) {
+-			pic.MakeRequestImportant();
++		auto* pic = Main_Data::game_pictures->GetPicturePtr(pic_id);
++		if (pic && pic->IsRequestPending()) {
++			pic->MakeRequestImportant();
+ 			_async_op = AsyncOp::MakeYield();
+ 		}
+ 	}
+@@ -3237,6 +3244,7 @@
+ 				return true;
+ 		}
+ 
++		pic_id_max = std::min(pic_id_max, Main_Data::game_pictures->GetPictureCount());
+ 		for (int i = pic_id; i <= pic_id_max; ++i) {
+ 			if (i <= 0) {
+ 				Output::Error("ErasePicture: Requested invalid picture id ({})", i);
+@@ -3290,7 +3298,7 @@
+ 		route.skippable = com.parameters[3] != 0;
+ 
+ 		for (auto it = com.parameters.begin() + 4; it < com.parameters.end(); ) {
+-			route.move_commands.push_back(DecodeMove(it));
++			route.move_commands.push_back(DecodeMove(it, com.parameters.end()));
+ 		}
+ 
+ 		event->ForceMoveRoute(route, move_freq);
+@@ -3880,7 +3888,7 @@
+ 		break;
+ 	case 16:
+ 		// Maniac: Expression
+-		result = ManiacPatch::ParseExpression(MakeSpan(com.parameters).subspan(6), *this);
++		result = ManiacPatch::ParseExpression(ParameterSpan(com, 6), *this);
+ 		break;
+ 	default:
+ 		Output::Warning("ConditionalBranch: Branch {} unsupported", com.parameters[0]);
+@@ -3936,7 +3944,7 @@
+ 
+ 	auto& frame = GetFrame();
+ 	auto& index = frame.current_command;
+-	frame.maniac_loop_info.resize((com.indent + 1) * 2);
++	frame.maniac_loop_info.resize((LimitIndent(com.indent) + 1) * 2);
+ 	frame.maniac_loop_info_size = static_cast<int32_t>(frame.maniac_loop_info.size() / 2);
+ 
+ 	int32_t& begin_loop_val = frame.maniac_loop_info[frame.maniac_loop_info.size() - 2];
+@@ -4024,7 +4032,7 @@
+ 
+ 	if (Player::IsPatchManiac() && com.parameters.size() >= 5 && com.parameters[0] != 0) {
+ 		int type = com.parameters[0];
+-		int offset = com.indent * 2;
++		int offset = LimitIndent(com.indent) * 2;
+ 
+ 		if (static_cast<int>(frame.maniac_loop_info.size()) < (offset + 1) * 2) {
+ 			frame.maniac_loop_info.resize((offset + 1) * 2);
+@@ -4173,8 +4181,8 @@
+ 		return true;
+ 	}
+ 
+-	Game_Event* event = static_cast<Game_Event*>(GetCharacter(evt_id, "CallEvent"));
+-	if (!event) {
++	auto* event = static_cast<Game_Event*>(GetCharacter(evt_id, "CallEvent"));
++	if (!event || event->GetType() != Game_Character::Event) {
+ 		Output::Warning("CallEvent: Can't call non-existent event {}", evt_id);
+ 		return true;
+ 	}
+@@ -4336,6 +4344,7 @@
+ 			tile_coords.height = ValueOrVariableBitfield(com.parameters[0], 3, com.parameters[6]);
+ 
+ 			if (tile_coords.width <= 0 || tile_coords.height <= 0) return true;
++			if (int64_t{tile_coords.width} * tile_coords.height > Game_Variables::max_id) return true;
+ 
+ 			auto tiles = Game_Map::GetTilesIdAt(tile_coords, tile_layer);
+ 
+@@ -4380,7 +4389,7 @@
+ 			Main_Data::game_variables->SetRange(var, var + 4, 0);
+ 
+ 			int stack_no = _state.stack.size() - peek;
+-			if (stack_no > 0) {
++			if (stack_no > 0 && stack_no <= static_cast<int>(_state.stack.size())) {
+ 				auto frame = &_state.stack[stack_no - 1];
+ 
+ 				// Note: It looks like for Battles, Maniacs doesn't give out any detailed interpreter
+@@ -5200,8 +5209,11 @@
+ 	if (!scene)
+ 		return true;
+ 
+-	for (auto y = y_start; y < y_start + height; ++y) {
+-		for (auto x = x_start; x < x_start + width; ++x) {
++	const auto x_end = std::min<int64_t>(int64_t{x_start} + width, Game_Map::GetTilesX());
++	const auto y_end = std::min<int64_t>(int64_t{y_start} + height, Game_Map::GetTilesY());
++
++	for (auto y = std::max(y_start, 0); y < y_end; ++y) {
++		for (auto x = std::max(x_start, 0); x < x_end; ++x) {
+ 			int tid = tile_index;
+ 			if (is_replace_range) {
+ 				// Calculate offset based on row-major order
+@@ -5246,7 +5258,7 @@
+ 		int type = com.parameters[2];
+ 		int game_state_idx = ValueOrVariableBitfield(com.parameters[1], 0, com.parameters[3]);
+ 		int global_save_idx = ValueOrVariableBitfield(com.parameters[1], 1, com.parameters[4]);
+-		int length = ValueOrVariableBitfield(com.parameters[1], 2, com.parameters[5]);
++		int length = std::min<int>(ValueOrVariableBitfield(com.parameters[1], 2, com.parameters[5]), Game_Variables::max_id);
+ 
+ 		if (operation == 4) {
+ 			// Copy from global save to game state
+@@ -5314,7 +5326,7 @@
+ 
+ 	bool ignore_error = com.parameters.size() > 5 && com.parameters[5] != 0;
+ 
+-	if (size <= 0) {
++	if (size <= 0 || size > Game_Pictures::max_id) {
+ 		return true;
+ 	}
+ 
+@@ -6020,7 +6032,7 @@
+ 	case ProcessingMode::Constant:
+ 	case ProcessingMode::Variable: {
+ 		int start_index = ValueOrVariable(static_cast<int>(processing_mode), com.parameters[2]);
+-		int length = ValueOrVariableBitfield(com.parameters[0], 2, com.parameters[3]);
++		int length = std::min<int>(ValueOrVariableBitfield(com.parameters[0], 2, com.parameters[3]), Game_Variables::max_id);
+ 
+ 		for (int i = 0; i < length; ++i) {
+ 			values.push_back(Main_Data::game_variables->Get(start_index + i));
+@@ -6030,7 +6042,7 @@
+ 	case ProcessingMode::Inline: {
+ 		int value_index = 5; // Start of the values
+ 		int mode_index = com.parameters[2]; // Mode of the values
+-		int length = com.parameters[3];
++		int length = std::min<int>(com.parameters[3], com.parameters.size());
+ 
+ 		for (int i = 0; i < length; ++i) {
+ 			// The mode is the typical 4 bit packing
+@@ -6045,7 +6057,7 @@
+ 		break;
+ 	}
+ 	case ProcessingMode::Expression: {
+-		values = ManiacPatch::ParseExpressions(MakeSpan(com.parameters).subspan(5), *this);
++		values = ManiacPatch::ParseExpressions(ParameterSpan(com, 5), *this);
+ 		break;
+ 	}
+ 	default:
+--- a/src/game_interpreter_control_variables.cpp
++++ b/src/game_interpreter_control_variables.cpp
+@@ -507,6 +507,7 @@
+ }
+ 
+ int ControlVariables::ArraySum(int var_id, int length) {
++	length = std::min<int>(length, Game_Variables::max_id);
+ 	if (length <= 0) return 0;
+ 	int64_t sum = 0;
+ 	for (int i = 0; i < length; ++i) {
+@@ -516,6 +517,7 @@
+ }
+ 
+ int ControlVariables::ArrayMin(int var_id, int length) {
++	length = std::min<int>(length, Game_Variables::max_id);
+ 	if (length <= 0) return 0;
+ 	int min_val = Main_Data::game_variables->Get(var_id);
+ 	for (int i = 1; i < length; ++i) {
+@@ -525,6 +527,7 @@
+ }
+ 
+ int ControlVariables::ArrayMax(int var_id, int length) {
++	length = std::min<int>(length, Game_Variables::max_id);
+ 	if (length <= 0) return 0;
+ 	int max_val = Main_Data::game_variables->Get(var_id);
+ 	for (int i = 1; i < length; ++i) {
+--- a/src/game_interpreter_map.cpp
++++ b/src/game_interpreter_map.cpp
+@@ -944,9 +944,9 @@
+ 	int ni; // ni = next_index;
+ 	if (com.parameters[11] == 0) {
+ 		// Part of the command
+-		int num_events_ids = com.parameters[12];
+-		event_id_ignore_list = {com.parameters.begin() + 13, com.parameters.begin() + 13 + num_events_ids};
+-		ni = 13 + num_events_ids;
++		auto lst = ParameterSpan(com, 13, com.parameters[12]);
++		event_id_ignore_list.assign(lst.begin(), lst.end());
++		ni = 13 + static_cast<int>(lst.size());
+ 	} else {
+ 		// Read from variables
+ 		int var = ValueOrVariable(com.parameters[11], com.parameters[12]);
+--- a/src/game_interpreter_shared.cpp
++++ b/src/game_interpreter_shared.cpp
+@@ -73,7 +73,7 @@
+ 			{
+ 				// Expression (Maniac)
+ 				int idx = com.parameters[1];
+-				id_0 = ManiacPatch::ParseExpression(MakeSpan(com.parameters).subspan(idx + 1, com.parameters[idx]), interpreter);
++				id_0 = ManiacPatch::ParseExpression(ParameterSpan(com, int64_t{idx} + 1, com.parameters[idx]), interpreter);
+ 				id_1 = id_0;
+ 				return true;
+ 			}
+@@ -180,10 +180,10 @@
+ }
+ 
+ 
+-int Game_Interpreter_Shared::DecodeInt(lcf::DBArray<int32_t>::const_iterator& it) {
++int Game_Interpreter_Shared::DecodeInt(lcf::DBArray<int32_t>::const_iterator& it, lcf::DBArray<int32_t>::const_iterator end) {
+ 	int value = 0;
+ 
+-	for (;;) {
++	while (it != end) {
+ 		int x = *it++;
+ 		value <<= 7;
+ 		value |= x & 0x7F;
+@@ -194,11 +194,11 @@
+ 	return value;
+ }
+ 
+-const std::string Game_Interpreter_Shared::DecodeString(lcf::DBArray<int32_t>::const_iterator& it) {
++const std::string Game_Interpreter_Shared::DecodeString(lcf::DBArray<int32_t>::const_iterator& it, lcf::DBArray<int32_t>::const_iterator end) {
+ 	std::ostringstream out;
+-	int len = DecodeInt(it);
++	int len = DecodeInt(it, end);
+ 
+-	for (int i = 0; i < len; i++)
++	for (int i = 0; i < len && it != end; i++)
+ 		out << (char)*it++;
+ 
+ 	std::string result = lcf::ReaderUtil::Recode(out.str(), Player::encoding);
+@@ -206,24 +206,24 @@
+ 	return result;
+ }
+ 
+-lcf::rpg::MoveCommand Game_Interpreter_Shared::DecodeMove(lcf::DBArray<int32_t>::const_iterator& it) {
++lcf::rpg::MoveCommand Game_Interpreter_Shared::DecodeMove(lcf::DBArray<int32_t>::const_iterator& it, lcf::DBArray<int32_t>::const_iterator end) {
+ 	lcf::rpg::MoveCommand cmd;
+ 	cmd.command_id = *it++;
+ 
+ 	switch (cmd.command_id) {
+ 		case 32:	// Switch ON
+ 		case 33:	// Switch OFF
+-			cmd.parameter_a = DecodeInt(it);
++			cmd.parameter_a = DecodeInt(it, end);
+ 			break;
+ 		case 34:	// Change Graphic
+-			cmd.parameter_string = lcf::DBString(DecodeString(it));
+-			cmd.parameter_a = DecodeInt(it);
++			cmd.parameter_string = lcf::DBString(DecodeString(it, end));
++			cmd.parameter_a = DecodeInt(it, end);
+ 			break;
+ 		case 35:	// Play Sound Effect
+-			cmd.parameter_string = lcf::DBString(DecodeString(it));
+-			cmd.parameter_a = DecodeInt(it);
+-			cmd.parameter_b = DecodeInt(it);
+-			cmd.parameter_c = DecodeInt(it);
++			cmd.parameter_string = lcf::DBString(DecodeString(it, end));
++			cmd.parameter_a = DecodeInt(it, end);
++			cmd.parameter_b = DecodeInt(it, end);
++			cmd.parameter_c = DecodeInt(it, end);
+ 			break;
+ 	}
+ 
+--- a/src/game_interpreter_shared.h
++++ b/src/game_interpreter_shared.h
+@@ -25,7 +25,10 @@
+ #include <lcf/rpg/saveeventexecframe.h>
+ #include <string_view.h>
+ #include "compiler.h"
++#include <algorithm>
++#include <limits>
+ #include <optional>
++#include <lcf/span.h>
+ 
+ #define ENABLE_DYNAMIC_INTERPRETER_CONFIG
+ 
+@@ -160,9 +163,9 @@
+ 
+ 	bool CheckOperator(int val, int val2, int op);
+ 
+-	int DecodeInt(lcf::DBArray<int32_t>::const_iterator& it);
+-	const std::string DecodeString(lcf::DBArray<int32_t>::const_iterator& it);
+-	lcf::rpg::MoveCommand DecodeMove(lcf::DBArray<int32_t>::const_iterator& it);
++	int DecodeInt(lcf::DBArray<int32_t>::const_iterator& it, lcf::DBArray<int32_t>::const_iterator end);
++	const std::string DecodeString(lcf::DBArray<int32_t>::const_iterator& it, lcf::DBArray<int32_t>::const_iterator end);
++	lcf::rpg::MoveCommand DecodeMove(lcf::DBArray<int32_t>::const_iterator& it, lcf::DBArray<int32_t>::const_iterator end);
+ 
+ 	bool ManiacCheckContinueLoop(int val, int val2, int type, int op);
+ 
+@@ -179,6 +182,16 @@
+ 
+ 	ExecutionType EasyRpgExecutionType(lcf::rpg::SaveEventExecFrame const& frame);
+ 	EventType EasyRpgEventType(lcf::rpg::SaveEventExecFrame const& frame);
++}
++
++/** @return count parameters from first on, or fewer when the command has fewer */
++inline lcf::Span<const int32_t> ParameterSpan(lcf::rpg::EventCommand const& com, int64_t first, int count = std::numeric_limits<int>::max()) {
++	const lcf::Span<const int32_t> all = lcf::MakeSpan(com.parameters);
++	const int64_t size = all.size();
++	if (first < 0 || first >= size || count <= 0) {
++		return {};
++	}
++	return all.subspan(first, std::min<int64_t>(count, size - first));
+ }
+ 
+ inline bool Game_Interpreter_Shared::CheckOperator(int val, int val2, int op) {
 --- a/src/game_map.cpp
 +++ b/src/game_map.cpp
-@@ -367,6 +367,14 @@
+@@ -214,6 +214,15 @@
+ 	Main_Data::game_player->UpdateSaveCounts(lcf::Data::system.save_count, GetMapSaveCount());
+ }
+ 
++static void SanitizeSubstitutions(std::vector<uint8_t>& tiles) {
++	tiles.resize(BLOCK_E_TILES);
++	for (auto& tile: tiles) {
++		if (tile >= BLOCK_E_TILES) {
++			tile = 0;
++		}
++	}
++}
++
+ void Game_Map::SetupFromSave(
+ 		std::unique_ptr<lcf::rpg::Map> map_in,
+ 		lcf::rpg::SaveMapInfo save_map,
+@@ -233,6 +242,9 @@
+ 	const bool is_db_save_compat = Main_Data::game_player->IsDatabaseCompatibleWithSave(lcf::Data::system.save_count);
+ 	const bool is_map_save_compat = Main_Data::game_player->IsMapCompatibleWithSave(GetMapSaveCount());
+ 
++	SanitizeSubstitutions(map_info.lower_tiles);
++	SanitizeSubstitutions(map_info.upper_tiles);
++
+ 	InitCommonEvents();
+ 
+ 	if (is_db_save_compat && is_map_save_compat) {
+@@ -367,6 +379,14 @@
  		Output::ErrorStr(lcf::LcfReader::GetError());
  	}
  
@@ -162,6 +540,339 @@
  	return map;
  }
  
+@@ -1198,9 +1218,7 @@
+ 		}
+ 	}
+ 
+-	assert(chip_index < terrain_data.size());
+-
+-	return terrain_data[chip_index];
++	return chip_index < terrain_data.size() ? terrain_data[chip_index] : 1;
+ }
+ 
+ Game_Event* Game_Map::GetEventAt(int x, int y, bool require_active) {
+@@ -1993,6 +2011,9 @@
+ 
+ static int DoSubstitute(std::vector<uint8_t>& tiles, int old_id, int new_id) {
+ 	int num_subst = 0;
++	if (new_id < 0 || new_id >= static_cast<int>(tiles.size())) {
++		return num_subst;
++	}
+ 	for (size_t i = 0; i < tiles.size(); ++i) {
+ 		if (tiles[i] == old_id) {
+ 			tiles[i] = (uint8_t) new_id;
+--- a/src/game_pictures.cpp
++++ b/src/game_pictures.cpp
+@@ -94,6 +94,8 @@
+ 
+ 	pictures.reserve(num_pictures);
+ 	for (int i = 0; i < num_pictures; ++i) {
++		// The rest of the Player finds a picture by its position.
++		save[i].ID = i + 1;
+ 		pictures.emplace_back(std::move(save[i]));
+ 	}
+ }
+@@ -259,6 +261,11 @@
+ }
+ 
+ bool Game_Pictures::Show(int id, const ShowParams& params) {
++	if (id > max_id) {
++		Output::Warning("ShowPicture: Picture id {} is too high", id);
++		return false;
++	}
++
+ 	auto& pic = GetPicture(id);
+ 	if (pic.Show(params)) {
+ 		RequestPictureSprite(pic);
+@@ -323,6 +330,11 @@
+ }
+ 
+ void Game_Pictures::Move(int id, const MoveParams& params) {
++	if (id > max_id) {
++		Output::Warning("MovePicture: Picture id {} is too high", id);
++		return;
++	}
++
+ 	auto& pic = GetPicture(id);
+ 	pic.Move(params);
+ }
+@@ -537,7 +549,7 @@
+ 	strm.avail_in = static_cast<uInt>(compressed.size());
+ 
+ 	if (inflateInit(&strm) != Z_OK) {
+-		Output::Warning("LoadCanvas (Pic {}}: inflateInit failed", data.ID);
++		Output::Warning("LoadCanvas (Pic {}): inflateInit failed", data.ID);
+ 		return;
+ 	}
+ 
+@@ -554,7 +566,7 @@
+ 
+ 		if (ret != Z_OK && ret != Z_STREAM_END) {
+ 			inflateEnd(&strm);
+-			Output::Warning("LoadCanvas (Pic {}}: inflate failed (err={})", data.ID, ret);
++			Output::Warning("LoadCanvas (Pic {}): inflate failed (err={})", data.ID, ret);
+ 			return;
+ 		}
+ 
+@@ -596,7 +608,7 @@
+ 		strm.avail_in = static_cast<uInt>(bitmap.pitch() * bitmap.height());
+ 
+ 		if (deflateInit(&strm, Z_DEFAULT_COMPRESSION) != Z_OK) {
+-			Output::Warning("LoadCanvas (Pic {}}: deflateInit failed", data.ID);
++			Output::Warning("LoadCanvas (Pic {}): deflateInit failed", data.ID);
+ 			return {};
+ 		}
+ 
+@@ -613,7 +625,7 @@
+ 
+ 			if (ret != Z_OK && ret != Z_STREAM_END) {
+ 				deflateEnd(&strm);
+-				Output::Warning("LoadCanvas (Pic {}}: deflate failed", data.ID);
++				Output::Warning("LoadCanvas (Pic {}): deflate failed", data.ID);
+ 				return {};
+ 			}
+ 
+@@ -795,7 +807,7 @@
+ }
+ 
+ void Game_Pictures::MovePicture(int src_id, int dst_id) {
+-	if (src_id == dst_id) {
++	if (src_id == dst_id || std::max(src_id, dst_id) > max_id) {
+ 		return;
+ 	}
+ 
+@@ -809,7 +821,7 @@
+ }
+ 
+ void Game_Pictures::SwapPicture(int id1, int id2) {
+-	if (id1 == id2 || (id1 <= 0 && id2 <= 0)) {
++	if (id1 == id2 || (id1 <= 0 && id2 <= 0) || std::max(id1, id2) > max_id) {
+ 		return;
+ 	}
+ 
+--- a/src/game_pictures.h
++++ b/src/game_pictures.h
+@@ -41,6 +41,9 @@
+ 	void InitGraphics();
+ 
+ 	static int GetDefaultNumberOfPictures();
++
++	/** Bounds the memory that a damaged game can take, because each lower ID gets a picture too */
++	static constexpr int max_id = 99'999;
+ 	int GetPictureCount() const;
+ 
+ 	struct Params {
+--- a/src/game_strings.cpp
++++ b/src/game_strings.cpp
+@@ -335,6 +335,9 @@
+ 	if (params.string_id <= 0) { params.string_id = 1; }
+ 	if (string_id_1 <= 0) {	string_id_1 = 1; }
+ 
++	params.string_id = std::min<int>(params.string_id, max_id);
++	string_id_1 = std::min<int>(string_id_1, max_id);
++
+ 	// swap so that id_0 is < id_1
+ 	if (params.string_id > string_id_1) {
+ 		std::swap(params.string_id, string_id_1);
+@@ -358,6 +361,7 @@
+ 
+ std::string Game_Strings::PrependMin(std::string_view string, int min_size, char c) {
+ 	int len = Utils::UTF8Length(string);
++	min_size = std::clamp<int>(min_size, -max_id, max_id);
+ 
+ 	if (min_size < 0) {
+ 		// Left adjust
+--- a/src/game_strings.h
++++ b/src/game_strings.h
+@@ -52,6 +52,9 @@
+ 	// currently only warns when ID <= 0
+ 	static constexpr int max_warnings = 10;
+ 
++	/** A save has an entry for each lower ID too */
++	static constexpr int max_id = 99'999;
++
+ 	struct Str_Params {
+ 		int string_id = 0, hex = 0, extract = 0;
+ 
+@@ -126,7 +129,7 @@
+ };
+ 
+ inline void Game_Strings::Set(Str_Params params, std::string_view string) {
+-	if (params.string_id <= 0) {
++	if (params.string_id <= 0 || params.string_id > max_id) {
+ 		return;
+ 	}
+ 
+--- a/src/game_switches.cpp
++++ b/src/game_switches.cpp
+@@ -31,7 +31,7 @@
+ 		Output::Debug("Invalid write sw[{}] = {}!", switch_id, value);
+ 		--_warnings;
+ 	}
+-	if (switch_id <= 0) {
++	if (switch_id <= 0 || switch_id > max_id) {
+ 		return false;
+ 	}
+ 	auto& ss = _switches;
+@@ -50,6 +50,7 @@
+ 		Output::Debug("Invalid write sw[{},{}] = {}!", first_id, last_id, value);
+ 		--_warnings;
+ 	}
++	last_id = std::min<int>(last_id, max_id);
+ 	auto& ss = _switches;
+ 	if (last_id > static_cast<int>(ss.size())) {
+ 		ss.resize(last_id, false);
+@@ -67,7 +68,7 @@
+ 		Output::Debug("Invalid flip sw[{}]!", switch_id);
+ 		--_warnings;
+ 	}
+-	if (switch_id <= 0) {
++	if (switch_id <= 0 || switch_id > max_id) {
+ 		return false;
+ 	}
+ 	auto& ss = _switches;
+@@ -86,6 +87,7 @@
+ 		Output::Debug("Invalid flip sw[{},{}]!", first_id, last_id);
+ 		--_warnings;
+ 	}
++	last_id = std::min<int>(last_id, max_id);
+ 	auto& ss = _switches;
+ 	if (last_id > static_cast<int>(ss.size())) {
+ 		ss.resize(last_id);
+--- a/src/game_switches.h
++++ b/src/game_switches.h
+@@ -34,6 +34,9 @@
+ 	using Switches_t = std::vector<bool>;
+ 	static constexpr int kMaxWarnings = 10;
+ 
++	/** Bounds the memory that a damaged game can take, because each lower ID gets a switch too */
++	static constexpr int max_id = 9'999'999;
++
+ 	/** Called after a switch was changed */
+ 	using WriteHook = void (*)(int);
+ 
+--- a/src/game_variables.cpp
++++ b/src/game_variables.cpp
+@@ -151,7 +151,7 @@
+ 		Output::Debug(warn, variable_id, value);
+ 		--_warnings;
+ 	}
+-	if (variable_id <= 0) {
++	if (variable_id <= 0 || variable_id > max_id) {
+ 		return 0;
+ 	}
+ 	if (EP_UNLIKELY(variable_id > static_cast<int>(_variables.size()))) {
+@@ -169,11 +169,13 @@
+ }
+ 
+ template <typename... Args>
+-void Game_Variables::PrepareRange(const int first_id, const int last_id, const char* warn, Args... args) {
++void Game_Variables::PrepareRange(int& first_id, int& last_id, const char* warn, Args... args) {
+ 	if (EP_UNLIKELY(ShouldWarn(first_id, last_id))) {
+ 		Output::Debug(warn, first_id, last_id, args...);
+ 		--_warnings;
+ 	}
++	first_id = std::max<int>(first_id, 1);
++	last_id = std::min<int>(last_id, max_id);
+ 	auto& vv = _variables;
+ 	if (EP_UNLIKELY(last_id > static_cast<int>(vv.size()))) {
+ 		vv.resize(last_id, 0);
+@@ -181,8 +183,12 @@
+ }
+ 
+ template <typename... Args>
+-void Game_Variables::PrepareArray(const int first_id_a, const int last_id_a, const int first_id_b, const char* warn, Args... args) {
+-	const int last_id_b = first_id_b + last_id_a - first_id_a;
++void Game_Variables::PrepareArray(const int first_id_a, int& last_id_a, const int first_id_b, const char* warn, Args... args) {
++	// Both ranges end at max_id and have at most max_id variables.
++	const int64_t first_a = first_id_a;
++	const auto last_a = std::min<int64_t>({last_id_a, max_id, first_a + max_id - 1, first_a + max_id - first_id_b});
++	last_id_a = static_cast<int>(std::max<int64_t>({last_a, first_a - 1, std::numeric_limits<int>::min()}));
++	const int last_id_b = static_cast<int>(first_id_b + last_id_a - first_a);
+ 	if (EP_UNLIKELY(ShouldWarn(first_id_a, last_id_a) || ShouldWarn(first_id_b, last_id_b))) {
+ 		Output::Debug(warn, first_id_a, last_id_a, first_id_b, last_id_b, args...);
+ 		--_warnings;
+@@ -254,12 +260,20 @@
+ }
+ 
+ lcf::Span<const Var_t> Game_Variables::GetRange(int variable_id, int length) {
+-	PrepareRange(variable_id, variable_id + length, "Invalid write var[{},{}]!");
++	if (variable_id <= 0 || length <= 0 || length > max_id - variable_id) {
++		return {};
++	}
++	int last_id = variable_id + length;
++	PrepareRange(variable_id, last_id, "Invalid write var[{},{}]!");
+ 	return lcf::Span<const Var_t>(&_variables[variable_id - 1], length);
+ }
+ 
+ lcf::Span<Var_t> Game_Variables::GetWritableRange(int variable_id, int length) {
+-	PrepareRange(variable_id, variable_id + length, "Invalid write var[{},{}]!");
++	if (variable_id <= 0 || length <= 0 || length > max_id - variable_id) {
++		return {};
++	}
++	int last_id = variable_id + length;
++	PrepareRange(variable_id, last_id, "Invalid write var[{},{}]!");
+ 	return lcf::Span<Var_t>(&_variables[variable_id - 1], length);
+ }
+ 
+--- a/src/game_variables.h
++++ b/src/game_variables.h
+@@ -39,6 +39,10 @@
+ 	using WriteHook = bool (*)(int, Var_t);
+ 
+ 	static constexpr int max_warnings = 10;
++
++	/** Bounds the memory that a damaged game can take, because each lower ID gets a variable too */
++	static constexpr int max_id = 9'999'999;
++
+ 	static constexpr Var_t min_2k = -999'999;
+ 	static constexpr Var_t max_2k = 999'999;
+ 	static constexpr Var_t min_2k3 = -9'999'999;
+@@ -63,6 +67,8 @@
+ 	Var_t Get(int variable_id) const;
+ 	Var_t GetIndirect(int variable_id) const;
+ 	Var_t GetWithMode(int id, int mode) const;
++
++	/** @return the variables, or an empty span when one of them has no valid ID */
+ 	lcf::Span<const Var_t> GetRange(int variable_id, int length);
+ 	lcf::Span<Var_t> GetWritableRange(int variable_id, int length);
+ 
+@@ -166,9 +172,9 @@
+ 	template <typename F>
+ 		Var_t SetOp(int variable_id, Var_t value, F&& op, const char* warn);
+ 	template <typename... Args>
+-		void PrepareRange(const int first_id, const int last_id, const char* warn, Args... args);
++		void PrepareRange(int& first_id, int& last_id, const char* warn, Args... args);
+ 	template <typename... Args>
+-		void PrepareArray(const int first_id_a, const int last_id_a, const int first_id_b, const char* warn, Args... args);
++		void PrepareArray(const int first_id_a, int& last_id_a, const int first_id_b, const char* warn, Args... args);
+ 	template <typename V, typename F>
+ 		void WriteRange(const int first_id, const int last_id, V&& value, F&& op);
+ 	template <typename F>
+--- a/src/game_windows.cpp
++++ b/src/game_windows.cpp
+@@ -52,6 +52,7 @@
+ 	int num_windows = static_cast<int>(save.size());
+ 	windows.reserve(num_windows);
+ 	for (int i = 0; i < num_windows; ++i) {
++		save[i].ID = i + 1;
+ 		windows.emplace_back(std::move(save[i]));
+ 		auto& win = windows.back();
+ 		int id = win.data.ID;
+@@ -180,6 +181,13 @@
+ }
+ 
+ bool Game_Windows::Create(int id, const WindowParams& params, bool& async_wait) {
++	async_wait = false;
++
++	if (id > Game_Pictures::max_id) {
++		Output::Warning("ShowStringPic: Picture id {} is too high", id);
++		return false;
++	}
++
+ 	auto& window = GetWindow(id);
+ 
+ 	if (window.Create(params)) {
 --- a/src/image_bmp.cpp
 +++ b/src/image_bmp.cpp
 @@ -20,6 +20,7 @@
@@ -273,7 +984,103 @@
  #include "input_buttons.h"
 --- a/src/maniac_patch.cpp
 +++ b/src/maniac_patch.cpp
-@@ -1293,7 +1293,7 @@
+@@ -230,6 +230,11 @@
+ 	auto op = static_cast<Op>(*it);
+ 	++it;
+ 
++	// A damaged expression can end before the values of its last operation.
++	auto next = [&]() {
++		return it == end ? 0 : *it++;
++	};
++
+ 	auto eval1 = [&]() {
+ 		auto r = Process(it, end, ip, execute);
+ 		return r.empty() ? 0 : r[0];
+@@ -254,23 +259,23 @@
+ 		return { 0 };
+ 	case Op::U8:
+ 	case Op::UX8:
+-		return { *it++ };
++		return { next() };
+ 	case Op::U16:
+ 	case Op::UX16: {
+-		uint32_t u0 = *it++;
++		uint32_t u0 = next();
+ 		if (it == end) return { 0 };
+-		uint32_t u1 = *it++;
++		uint32_t u1 = next();
+ 		return { static_cast<int32_t>((u1 << 8) | u0) };
+ 	}
+ 	case Op::S32:
+ 	case Op::SX32: {
+-		uint32_t u0 = *it++;
++		uint32_t u0 = next();
+ 		if (it == end) return { 0 };
+-		uint32_t u1 = *it++;
++		uint32_t u1 = next();
+ 		if (it == end) return { 0 };
+-		uint32_t u2 = *it++;
++		uint32_t u2 = next();
+ 		if (it == end) return { 0 };
+-		uint32_t u3 = *it++;
++		uint32_t u3 = next();
+ 		uint32_t val = (u3 << 24) | (u2 << 16) | (u1 << 8) | u0;
+ 		return { static_cast<int32_t>(val) };
+ 	}
+@@ -311,16 +316,16 @@
+ 		return res;
+ 	}
+ 	case Op::Array: {
+-		int32_t n = *it++;
++		int32_t n = next();
+ 		if ((n & 0x80) != 0) {
+-			int32_t b0 = *it++;
+-			int32_t b1 = *it++;
+-			int32_t b2 = *it++;
+-			int32_t b3 = *it++;
++			int32_t b0 = next();
++			int32_t b1 = next();
++			int32_t b2 = next();
++			int32_t b3 = next();
+ 			n = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+ 		}
+ 		std::vector<int> res;
+-		for (int32_t i = 0; i < n; ++i) {
++		for (int32_t i = 0; i < n && it != end; ++i) {
+ 			auto elem = Process(it, end, ip, execute);
+ 			res.insert(res.end(), elem.begin(), elem.end());
+ 		}
+@@ -329,6 +334,9 @@
+ 	case Op::Range: {
+ 		auto [first, second] = eval2();
+ 		std::vector<int> res;
++		if (std::abs(int64_t{first} - second) > Game_Variables::max_id) {
++			return res;
++		}
+ 		if (first <= second) {
+ 			for (int i = first; i <= second; ++i) {
+ 				res.push_back(i);
+@@ -569,8 +577,8 @@
+ 		return cond != 0 ? res_true : res_false;
+ 	}
+ 	case Op::Function: {
+-		int fn = *it++;
+-		int argc = *it++;
++		int fn = next();
++		int argc = next();
+ 		if ((argc & 0x80) != 0) {
+ 			Output::Warning("Maniac: Expression func long args unsupported");
+ 			return { 0 };
+@@ -1077,7 +1085,7 @@
+ 				break;
+ 			} else {
+ 				auto out_range = variables.GetWritableRange(dst_var_id, frame_rect.width);
+-				std::copy(src_row, src_row + frame_rect.width, out_range.data());
++				std::copy_n(src_row, out_range.size(), out_range.begin());
+ 				src_row += px_per_row;
+ 				dst_var_id += frame_rect.width;
+ 				x += frame_rect.width;
+@@ -1293,7 +1301,7 @@
  
  	while (!reader.Eof()) {
  		chunk.ID = reader.ReadInt();
@@ -520,6 +1327,30 @@
  	auto sprite = std::unique_ptr<Sprite>(new Sprite());
  	sprite->SetVisible(false);
  	sprite->SetZ(Priority_Window + 2);
+--- a/src/scene_map.cpp
++++ b/src/scene_map.cpp
+@@ -303,6 +303,11 @@
+ }
+ 
+ void Scene_Map::StartPendingTeleport(TeleportParams tp) {
++	// An event that teleports each time its map starts would overflow the stack.
++	if (++tp.recursion_depth > 100) {
++		tp.defer_recursive_teleports = true;
++	}
++
+ 	auto& transition = Transition::instance();
+ 
+ 	if (!transition.IsErasedNotActive() && tp.erase_screen) {
+--- a/src/scene_map.h
++++ b/src/scene_map.h
+@@ -64,6 +64,7 @@
+ 		bool erase_screen = false;
+ 		bool use_default_transition_in = false;
+ 		bool defer_recursive_teleports = false;
++		int recursion_depth = 0;
+ 	};
+ 	void StartPendingTeleport(TeleportParams tp);
+ 	void FinishPendingTeleport(TeleportParams tp);
 --- a/src/system.h
 +++ b/src/system.h
 @@ -37,6 +37,9 @@
