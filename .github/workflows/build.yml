@@ -106,6 +106,12 @@ jobs:
           ruby tools/licenses.rb write out/licenses.json
           ccache --show-stats
 
+      - name: Test damaged games
+        if: matrix.sdk == 'macosx'
+        run: |
+          tools/test-host/build.sh
+          tools/test-host/test-damaged.sh
+
       - name: Save the downloads
         if: env.SAVE_CACHE == 'true' && steps.out.outputs.cache-hit != 'true' && steps.downloads.outputs.cache-hit != 'true' && matrix.sdk == fromJSON(inputs.sdks)[0]
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
