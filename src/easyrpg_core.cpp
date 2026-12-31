@@ -311,6 +311,8 @@ bool HostUi::ProcessEvents() {
 			audio->Resume();
 			shared.restart_audio = false;
 			Game_Clock::ResetFrame(Game_Clock::now());
+			fps_since = Game_Clock::now();
+			fps_pictures = 0;
 		}
 	}
 	if (shared.stop) {

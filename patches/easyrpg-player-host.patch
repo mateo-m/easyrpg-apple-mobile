@@ -101,6 +101,114 @@
  
  			std::vector<uint8_t> version_info(filesize);
  			corefile.seekg(filebase, std::ios_base::beg);
+--- a/src/game_actor.cpp
++++ b/src/game_actor.cpp
+@@ -396,6 +396,14 @@
+ 	ResetEquipmentStates(true);
+ }
+ 
++int Game_Actor::GetParameter(std::vector<int16_t> lcf::rpg::Parameters::* values) const {
++	// A damaged save can have a class or a level that does not exist.
++	const auto* cls = data.class_id > 0 ? GetClass() : nullptr;
++	const auto& parameters = cls ? cls->parameters : dbActor->parameters;
++	const auto* value = lcf::ReaderUtil::GetElement(parameters.*values, GetLevel());
++	return value ? *value : 0;
++}
++
+ int Game_Actor::GetBaseMaxHp(bool mod) const {
+ 	int n = 0;
+ 	// Special handling for games that use a level of 0 -> Return 0 Hp
+@@ -404,9 +412,7 @@
+ 		// Looks like RPG_RT only applies Class changes (class_id > 0 - 20kdc)
+ 		// when the class was changed by the ChangeClass event, otherwise it uses
+ 		// the normal actor attributes.
+-		n = data.class_id > 0
+-			? *lcf::ReaderUtil::GetElement(GetClass()->parameters.maxhp, GetLevel())
+-			: *lcf::ReaderUtil::GetElement(dbActor->parameters.maxhp, GetLevel());
++		n = GetParameter(&lcf::rpg::Parameters::maxhp);
+ 	}
+ 
+ 	if (mod)
+@@ -422,9 +428,7 @@
+ int Game_Actor::GetBaseMaxSp(bool mod) const {
+ 	int n = 0;
+ 	if (GetLevel() > 0) {
+-		n = data.class_id > 0
+-			? *lcf::ReaderUtil::GetElement(GetClass()->parameters.maxsp, GetLevel())
+-			: *lcf::ReaderUtil::GetElement(dbActor->parameters.maxsp, GetLevel());
++		n = GetParameter(&lcf::rpg::Parameters::maxsp);
+ 	}
+ 
+ 	if (mod)
+@@ -476,9 +480,7 @@
+ int Game_Actor::GetBaseAtk(Weapon weapon, bool mod, bool equip) const {
+ 	int n = 0;
+ 	if (GetLevel() > 0) {
+-		n = data.class_id > 0
+-			? *lcf::ReaderUtil::GetElement(GetClass()->parameters.attack, GetLevel())
+-			: *lcf::ReaderUtil::GetElement(dbActor->parameters.attack, GetLevel());
++		n = GetParameter(&lcf::rpg::Parameters::attack);
+ 	}
+ 
+ 	if (mod) {
+@@ -499,9 +501,7 @@
+ int Game_Actor::GetBaseDef(Weapon weapon, bool mod, bool equip) const {
+ 	int n = 0;
+ 	if (GetLevel() > 0) {
+-		n = data.class_id > 0
+-			? *lcf::ReaderUtil::GetElement(GetClass()->parameters.defense, GetLevel())
+-			: *lcf::ReaderUtil::GetElement(dbActor->parameters.defense, GetLevel());
++		n = GetParameter(&lcf::rpg::Parameters::defense);
+ 	}
+ 
+ 	if (mod) {
+@@ -522,9 +522,7 @@
+ int Game_Actor::GetBaseSpi(Weapon weapon, bool mod, bool equip) const {
+ 	int n = 0;
+ 	if (GetLevel() > 0) {
+-		n = data.class_id > 0
+-			? *lcf::ReaderUtil::GetElement(GetClass()->parameters.spirit, GetLevel())
+-			: *lcf::ReaderUtil::GetElement(dbActor->parameters.spirit, GetLevel());
++		n = GetParameter(&lcf::rpg::Parameters::spirit);
+ 	}
+ 
+ 	if (mod) {
+@@ -545,9 +543,7 @@
+ int Game_Actor::GetBaseAgi(Weapon weapon, bool mod, bool equip) const {
+ 	int n = 0;
+ 	if (GetLevel() > 0) {
+-		n = data.class_id > 0
+-			? *lcf::ReaderUtil::GetElement(GetClass()->parameters.agility, GetLevel())
+-			: *lcf::ReaderUtil::GetElement(dbActor->parameters.agility, GetLevel());
++		n = GetParameter(&lcf::rpg::Parameters::agility);
+ 	}
+ 
+ 	if (mod) {
+--- a/src/game_actor.h
++++ b/src/game_actor.h
+@@ -975,6 +975,7 @@
+ 	int GetActorAi() const;
+ 
+ private:
++	int GetParameter(std::vector<int16_t> lcf::rpg::Parameters::* values) const;
+ 	void AdjustEquipmentStates(const lcf::rpg::Item* item, bool add, bool allow_battle_states);
+ 	void Fixup();
+ 
+--- a/src/game_character.cpp
++++ b/src/game_character.cpp
+@@ -142,10 +142,10 @@
+ 		}
+ 	} else if (IsJumping()) {
+ 		static const int jump_speed[] = {8, 12, 16, 24, 32, 64};
+-		auto amount = jump_speed[GetMoveSpeed() -1 ];
++		auto amount = jump_speed[Utils::Clamp(GetMoveSpeed(), 1, 6) - 1];
+ 		this->UpdateMovement(amount);
+ 	} else {
+-		int amount = 1 << (1 + GetMoveSpeed());
++		int amount = 1 << (1 + Utils::Clamp(GetMoveSpeed(), 1, 6));
+ 		this->UpdateMovement(amount);
+ 	}
+ 
 --- a/src/game_character.h
 +++ b/src/game_character.h
 @@ -28,6 +28,7 @@
@@ -521,6 +629,17 @@
  inline bool Game_Interpreter_Shared::CheckOperator(int val, int val2, int op) {
 --- a/src/game_map.cpp
 +++ b/src/game_map.cpp
+@@ -126,8 +126,8 @@
+ void Game_Map::InitCommonEvents() {
+ 	common_events.clear();
+ 	common_events.reserve(lcf::Data::commonevents.size());
+-	for (const lcf::rpg::CommonEvent& ev : lcf::Data::commonevents) {
+-		common_events.emplace_back(ev.ID);
++	for (size_t i = 0; i < lcf::Data::commonevents.size(); ++i) {
++		common_events.emplace_back(static_cast<int>(i) + 1);
+ 	}
+ 	translation_changed = false;
+ }
 @@ -214,6 +214,15 @@
  	Main_Data::game_player->UpdateSaveCounts(lcf::Data::system.save_count, GetMapSaveCount());
  }
@@ -684,6 +803,21 @@
  	int GetPictureCount() const;
  
  	struct Params {
+--- a/src/game_player.cpp
++++ b/src/game_player.cpp
+@@ -56,6 +56,12 @@
+ 
+ 	SanitizeData("Party");
+ 
++	if (!GetVehicle()) {
++		data()->vehicle = 0;
++		data()->aboard = false;
++		data()->boarding = false;
++	}
++
+ 	// RPG_RT will always reset the hero graphic on loading a save, even if
+ 	// a move route changed the graphic.
+ 	ResetGraphic();
 --- a/src/game_strings.cpp
 +++ b/src/game_strings.cpp
 @@ -35,6 +35,27 @@
@@ -1496,6 +1630,16 @@
  }
  
  void Player::LoadFonts() {
+@@ -1328,6 +1372,9 @@
+ void Player::SetupPlayerSpawn() {
+ 	int map_id = Player::start_map_id == -1 ?
+ 		lcf::Data::treemap.start.party_map_id : Player::start_map_id;
++	if (map_id <= 0) {
++		Output::Error("The game has no start location set.");
++	}
+ 
+ 	FileRequestAsync* request = Game_Map::RequestMap(map_id);
+ 	map_request_id = request->Bind(&OnMapFileReady);
 --- a/src/scene.cpp
 +++ b/src/scene.cpp
 @@ -44,6 +44,7 @@
@@ -1589,6 +1733,19 @@
  	};
  	void StartPendingTeleport(TeleportParams tp);
  	void FinishPendingTeleport(TeleportParams tp);
+--- a/src/sprite_picture.cpp
++++ b/src/sprite_picture.cpp
+@@ -74,7 +74,9 @@
+ 	if (pic.IsWindowAttached()) {
+ 		// Paint the Window on the Picture
+ 		const auto& window = Main_Data::game_windows->GetWindow(pic_id);
+-		window.window->Draw(*bitmap.get());
++		if (window.window) {
++			window.window->Draw(*bitmap.get());
++		}
+ 	}
+ 
+ 	const bool is_battle = Game_Battle::IsBattleRunning();
 --- a/src/system.h
 +++ b/src/system.h
 @@ -37,6 +37,9 @@

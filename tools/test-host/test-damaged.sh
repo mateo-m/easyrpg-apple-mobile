@@ -228,3 +228,40 @@ check deep-search '^\[ended\] The game stopped because of an internal error' "$n
 maniac wrong-date "$(command 3001 0 0 99 1 2 3 4 0 0 0 0 0 0)"
 printf '\013LcfSaveData\144\013\001\010\234\165\000\210\074\344\067\176\000\000' >"$work/wrong-date/Save99.lsd"
 check wrong-date 'has no valid date' "$new_game"'wait 1\n'
+
+# Two common events have the numbers 0 and 2147483647, not 1 and 2.
+game wrong-events "$database"'\031\012\002\000\000\207\377\377\377\177\000\000'
+check wrong-events "$runs" "$new_game"
+
+# A 2003 game has no title and no map to start on.
+game no-start "$database"'\026\004\157\001\000\000'
+printf '[Game]\nEngine=rpg2k3e\n' >"$work/no-start/EasyRPG.ini"
+printf '\012LcfMapTree\001\000\000\001\000' >"$work/no-start/RPG_RT.lmt"
+check no-start '^\[ended\] The game has no start location set' 'wait 2\n'
+
+# damaged_save <name> <chunks>: a game with an actor and an event, and a save where the
+# hero stands on map 1. The title starts on Load, because there is a save.
+damaged_save() {
+    game "$1" "$database"'\013\003\001\001\000' "$(event "$(command 12010 0 1 0 0 0 0)")"
+    # shellcheck disable=SC2059
+    printf '\013LcfSaveData'"$2" >"$work/$1/Save01.lsd"
+    check "$1" "$runs" 'wait 1.5\nkey 40\nwait 1\nkey 40\nwait 1.5\nkey 40\nwait 1.5\nkey 80\nwait 1\n'
+}
+
+# hero <chunks>: the place of the hero, with more chunks
+hero() {
+    chunk 104 "$(chunk 11 '\001')$(chunk 12 '\005')$(chunk 13 '\005')$1"'\000'
+}
+
+# The hero is in vehicle 9, or gets into it.
+damaged_save in-lost-vehicle "$(hero "$(chunk 102 '\001')$(chunk 103 '\011')")"
+damaged_save gets-in-lost-vehicle "$(hero "$(chunk 101 '\001')$(chunk 103 '\011')")"
+
+# The hero jumps with the speed -2147483648.
+damaged_save fast-jump "$(hero "$(chunk 31 '\001')$(chunk 37 '\210\200\200\200\000')$(chunk 61 '\001')")"
+
+# The first actor has the class 9 and the level 2147483647.
+damaged_save lost-class "$(hero '')$(chunk 108 '\001\001'"$(chunk 31 '\207\377\377\377\177')$(chunk 90 '\011')"'\000')"
+
+# A picture shows a window that the save does not have.
+damaged_save lost-window "$(chunk 103 '\001\001'"$(chunk 1 a)$(chunk 202 '\001')"'\000')$(hero '')"
