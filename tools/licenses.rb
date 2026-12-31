@@ -42,7 +42,7 @@ def excerpt(lines, part, path)
   fail_with "#{path} has no line with #{part['from'].inspect}" unless first
   count = lines[(first + 1)..].index { |line| line.include?(part['to']) }
   fail_with "#{path} has no line with #{part['to'].inspect} after #{part['from'].inspect}" unless count
-  lines = lines[first, count + 1].map { |line| line.sub(%r{\A\s*(\*|//)(?= |\z) ?}, '') }
+  lines = lines[first, count + 2].map { |line| line.sub(%r{\A\s*(\*|//)(?= |\z) ?}, '') }
   indent = lines.reject { |line| line.strip.empty? }.map { |line| line[/\A[ \t]*/].size }.min || 0
   lines.map { |line| line[indent..] || '' }
 end
