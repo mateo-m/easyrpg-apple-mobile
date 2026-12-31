@@ -7,7 +7,8 @@
 // lists the system libraries that a host links next to it.
 //
 // The game runs on a thread of the core. A callback runs on that thread
-// unless its comment says otherwise, and must not call easyrpg_stop.
+// unless its comment says otherwise, and must not call easyrpg_start or
+// easyrpg_stop.
 // Every function is safe from any other thread.
 #ifndef EASYRPG_CORE_H
 #define EASYRPG_CORE_H

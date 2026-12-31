@@ -70,7 +70,7 @@ namespace {
 	EasyrpgCallbacks callbacks = {};
 
 	// Game thread only.
-	std::array<int, Input::Keys::KEYS_COUNT> pressed_in_frame;
+	std::array<int, Input::Keys::KEYS_COUNT> changed_in_frame;
 	Game_Clock::time_point fps_since;
 	int fps_pictures = 0;
 
@@ -195,7 +195,7 @@ namespace {
 	void* GameThread(void*) {
 		pthread_setname_np("EasyRPG game");
 		Output::SetLogCallback(LogLine);
-		pressed_in_frame.fill(-1);
+		changed_in_frame.fill(-1);
 		fps_since = Game_Clock::now();
 		fps_pictures = 0;
 
@@ -322,15 +322,17 @@ bool HostUi::ProcessEvents() {
 		audio->Resume();
 	}
 
-	// The game reads the keys once for each game frame. A release waits
-	// until the game had a frame to read the press, or a short tap is lost.
+	// The game reads the keys once for each game frame. A change of a key
+	// waits until the game had a frame to read the last change of it. Without
+	// this a short tap is lost, and two fast taps are one long press.
 	auto apply = [this](Input::Keys::InputKey key, bool pressed) {
-		if (!pressed && keys[key] && pressed_in_frame[key] == Player::GetFrames()) {
+		if (keys[key] == pressed) {
+			return true;
+		}
+		if (changed_in_frame[key] == Player::GetFrames()) {
 			return false;
 		}
-		if (pressed && !keys[key]) {
-			pressed_in_frame[key] = Player::GetFrames();
-		}
+		changed_in_frame[key] = Player::GetFrames();
 		keys[key] = pressed;
 		return true;
 	};
