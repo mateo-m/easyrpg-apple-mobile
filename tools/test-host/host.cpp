@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
 
 	EasyrpgCallbacks callbacks = {};
 	callbacks.frame = OnFrame;
-	callbacks.paused = [](void*) { fprintf(stderr, "[paused]\n"); };
+	callbacks.paused = [](int request, void*) { fprintf(stderr, "[paused %d]\n", request); };
 	callbacks.ended = [](const char* error, void*) { fprintf(stderr, "[ended] %s\n", error ? error : "no error"); };
 	callbacks.log = [](const char* line, void*) { fprintf(stderr, "%s\n", line); };
 
@@ -115,7 +115,7 @@ int main(int argc, char** argv) {
 			words >> speed;
 			easyrpg_set_speed(speed);
 		} else if (step == "pause") {
-			easyrpg_pause();
+			fprintf(stderr, "[pause %d]\n", easyrpg_pause());
 		} else if (step == "resume") {
 			easyrpg_resume();
 		} else if (step == "audio") {

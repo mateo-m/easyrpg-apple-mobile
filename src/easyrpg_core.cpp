@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <deque>
+#include <exception>
 #include <mach/mach_time.h>
 #include <mutex>
 #include <optional>
@@ -52,6 +53,7 @@ namespace {
 		std::condition_variable wake;
 		std::deque<Event> events;
 		bool pause = false;
+		int pause_request = 0;
 		bool stop = false;
 		bool restart_audio = false;
 	};
@@ -173,8 +175,8 @@ namespace {
 				Scene::PopUntil(Scene::Null);
 				Player::Exit();
 			}
-		} catch (Host::Failure const& failure) {
-			LogLine(LogLevel::Warning, "The game did not close cleanly: " + failure.message, nullptr);
+		} catch (std::exception const& failure) {
+			LogLine(LogLevel::Warning, std::string("The game did not close cleanly: ") + failure.what(), nullptr);
 			DisplayUi.reset();
 		}
 		Scene::old_instances.clear();
@@ -200,7 +202,12 @@ namespace {
 		try {
 			RunGame();
 		} catch (Host::Failure const& failure) {
-			error = failure.message;
+			error = failure.what();
+		} catch (std::exception const& failure) {
+			// liblcf trusts the lengths in a game file, so a damaged file
+			// makes a standard container throw.
+			LogLine(LogLevel::Error, std::string("Exception: ") + failure.what(), nullptr);
+			error = "The game stopped because of an internal error. A damaged game file can cause this.";
 		}
 		FreeGame();
 		fps = 0;
@@ -283,14 +290,27 @@ bool HostUi::ProcessEvents() {
 	if (shared.pause && !shared.stop) {
 		lock.unlock();
 		audio->Pause();
-		if (callbacks.paused) {
-			callbacks.paused(callbacks.userdata);
-		}
 		lock.lock();
-		shared.wake.wait(lock, [] { return !shared.pause || shared.stop; });
-		audio->Resume();
-		shared.restart_audio = false;
-		Game_Clock::ResetFrame(Game_Clock::now());
+		// A resume and a new pause can both come before this thread wakes,
+		// and the new pause needs its own report.
+		int reported = 0;
+		while (shared.pause && !shared.stop) {
+			if (reported == shared.pause_request) {
+				shared.wake.wait(lock);
+				continue;
+			}
+			reported = shared.pause_request;
+			lock.unlock();
+			if (callbacks.paused) {
+				callbacks.paused(reported, callbacks.userdata);
+			}
+			lock.lock();
+		}
+		if (!shared.stop) {
+			audio->Resume();
+			shared.restart_audio = false;
+			Game_Clock::ResetFrame(Game_Clock::now());
+		}
 	}
 	if (shared.stop) {
 		return false;
@@ -404,9 +424,15 @@ void easyrpg_stop(void) {
 	StopLocked();
 }
 
-void easyrpg_pause(void) {
-	std::lock_guard lock(shared.mutex);
-	shared.pause = true;
+int easyrpg_pause(void) {
+	int request;
+	{
+		std::lock_guard lock(shared.mutex);
+		shared.pause = true;
+		request = ++shared.pause_request;
+	}
+	shared.wake.notify_all();
+	return request;
 }
 
 void easyrpg_resume(void) {

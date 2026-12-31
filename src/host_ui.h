@@ -8,7 +8,7 @@
 
 #include <cstdint>
 #include <memory>
-#include <string>
+#include <stdexcept>
 
 #include "baseui.h"
 
@@ -37,8 +37,8 @@ private:
 
 namespace Host {
 	// The reason that the game cannot go on. The game thread catches it.
-	struct Failure {
-		std::string message;
+	struct Failure : std::runtime_error {
+		using runtime_error::runtime_error;
 	};
 
 	// How many times faster than normal the game runs.

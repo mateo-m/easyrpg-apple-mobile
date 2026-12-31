@@ -33,8 +33,8 @@ typedef struct {
     // A new picture: 4 bytes for each pixel in the order B, G, R, unused.
     // The pixels are valid until the callback returns.
     void (*frame)(const void *pixels, int width, int height, size_t bytesPerRow, void *userdata);
-    // The game reached its pause after easyrpg_pause.
-    void (*paused)(void *userdata);
+    // The game holds. request is the number that easyrpg_pause returned.
+    void (*paused)(int request, void *userdata);
     // The game ended without a call of easyrpg_stop. error is NULL when
     // the game closed itself, or the reason that it cannot go on.
     void (*ended)(const char *error, void *userdata);
@@ -51,8 +51,10 @@ int easyrpg_start(const EasyrpgGame *game, const EasyrpgCallbacks *callbacks);
 // return. Does nothing when no game runs.
 void easyrpg_stop(void);
 
-// Holds the game and its sound at the next frame.
-void easyrpg_pause(void);
+// Holds the game and its sound at the next frame. Returns the number of
+// the request, which is never 0. A host that resumes and pauses again can
+// still get the report of the first request.
+int easyrpg_pause(void);
 void easyrpg_resume(void);
 
 // Starts the sound output again after the system stopped it. A paused
