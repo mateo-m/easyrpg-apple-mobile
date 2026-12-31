@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Mateo M. Additional terms apply: see ADDITIONAL-TERMS.md.
 
-# Runs small games with a damaged file on build/test-host, or on the host
+# Runs small games, most of them damaged, on build/test-host, or on the host
 # that $1 gives. None may crash or hang, because a game shares the process
 # of its host.
 set -eu
@@ -62,12 +62,31 @@ game cut-music "$database"'\026\007\037\004\001\001m\000\000'
 printf 'MThd\000\000\000\006\000\000\000\001\000\140MTrk\000\000\000\100\000' >"$work/cut-music/Music/m.mid"
 check cut-music "$runs" 'wait 2\n'
 
+# The title plays an MP3 file that has a tag and no sound.
+game silent-music "$database"'\026\007\037\004\001\001m\000\000'
+printf 'ID3\003\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' >"$work/silent-music/Music/m.mp3"
+check silent-music "Couldn't play BGM .*/m.mp3" 'wait 2\n'
+
+game huge-screen "$database"
+printf 'WinW=20000\nWinH=20000\n' >>"$work/huge-screen/RPG_RT.ini"
+check huge-screen 'Screen size 20000x20000 is not supported' 'wait 1\n'
+
 game cut-map "$database" "$map"'\002\001\024\003\001\017\107\004\001\000\001\000'
 check cut-map '^\[ended\] Loading of Map Map0001.lmu failed' "$new_game"
 
 # An event moves with a list of commands that is longer than the file.
 game cut-moves "$database" "$map"'\121\022\001\001\005\016\001\001\051\012\014\001\040\201\001\001\001\000\000\000\000'
 check cut-moves '^\[ended\] Loading of Map Map0001.lmu failed' "$new_game"
+
+# An event of a map with one tile asks for a number with 2147483647 digits.
+one_tile='\002\001\001\003\001\001\107\002\000\000\110\002\020\047'
+game many-digits "$database" "$map$one_tile"'\121\037\001\001\005\032\001\001\041\001\003\063\001\017\064\017\317\046\000\000\002\207\377\377\377\177\001\000\000\000\000\000\000\000'
+check many-digits '^\[wait\] 1[0-9][0-9] pictures' "$new_game"'wait 2\n'
+
+# Two taps of Down with no time between them go to the last line of the
+# title, which ends the game.
+game fast-taps "$database"
+check fast-taps '^\[ended\]' 'wait 2.5\nkey 81\nkey 81\nwait 0.5\nkey 40\nwait 1.5\n'
 
 # Shift skips the logo of the second game before its title exists.
 game second-start "$database"

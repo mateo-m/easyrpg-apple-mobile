@@ -25,16 +25,27 @@
  			src/platform/android/android.cpp
 --- a/src/audio_resampler.cpp
 +++ b/src/audio_resampler.cpp
-@@ -547,6 +547,9 @@
+@@ -258,7 +258,9 @@
+ 			conversion_state = speex_resampler_init(nr_of_channels, input_rate, output_rate, sampling_quality, &lasterror);
+ 			conversion_data.ratio_num = input_rate;
+ 			conversion_data.ratio_denom = output_rate;
+-			speex_resampler_skip_zeros(conversion_state);
++			if (conversion_state) {
++				speex_resampler_skip_zeros(conversion_state);
++			}
+ 		#elif defined(HAVE_LIBSAMPLERATE)
+ 			conversion_state = src_new(sampling_quality, nr_of_channels, &lasterror);
+ 		#endif
+@@ -546,6 +548,9 @@
+ 
  		//ensure that the input buffer is not able to overrun
  		amount_of_samples_to_read = (input_samplesize > output_samplesize) ? (empty_buffer_space*output_samplesize) / input_samplesize : empty_buffer_space;
- 
++
 +		//A buffer that is still full gets no new frames
 +		amount_of_samples_read = 0;
-+
+ 
  		//Read as many frames as needed to refill the buffer (filled after the conversion to float)
  		if (amount_of_samples_to_read != 0) {
- 			switch (output_format) {
 --- a/src/baseui.cpp
 +++ b/src/baseui.cpp
 @@ -28,6 +28,8 @@
@@ -46,6 +57,21 @@
  #elif defined(__3DS__)
  #  include "platform/3ds/ui.h"
  #elif defined(__vita__)
+--- a/src/decoder_mpg123.cpp
++++ b/src/decoder_mpg123.cpp
+@@ -104,7 +104,11 @@
+ 	// Samplerate cached, regularly needed for Ticks function
+ 	int ch;
+ 	int fmt;
+-	mpg123_getformat(handle.get(), &samplerate, &ch, &fmt);
++	err = mpg123_getformat(handle.get(), &samplerate, &ch, &fmt);
++	if (err != MPG123_OK) {
++		error_message = "mpg123: " + std::string(mpg123_plain_strerror(err));
++		return false;
++	}
+ 
+ 	return true;
+ }
 --- a/src/exe_reader.cpp
 +++ b/src/exe_reader.cpp
 @@ -244,7 +244,7 @@
@@ -405,6 +431,26 @@
  	Game_Clock::SetGameSpeedFactor(speed);
  
  	if (Main_Data::game_quit) {
+@@ -773,9 +779,16 @@
+ 				game_title = lcf::ReaderUtil::Recode(title, encoding);
+ 				no_rtp_warning_flag = ini.Get("RPG_RT", "FullPackageFlag", "0") == "1" ? true : no_rtp_flag;
+ 				if (ini.HasValue("RPG_RT", "WinW") || ini.HasValue("RPG_RT", "WinH")) {
+-					Player::screen_width = ini.GetInteger("RPG_RT", "WinW", SCREEN_TARGET_WIDTH);
+-					Player::screen_height = ini.GetInteger("RPG_RT", "WinH", SCREEN_TARGET_HEIGHT);
+-					Player::has_custom_resolution = true;
++					constexpr int max_side = 4096;
++					const int width = ini.GetInteger("RPG_RT", "WinW", SCREEN_TARGET_WIDTH);
++					const int height = ini.GetInteger("RPG_RT", "WinH", SCREEN_TARGET_HEIGHT);
++					if (width > 0 && width <= max_side && height > 0 && height <= max_side) {
++						Player::screen_width = width;
++						Player::screen_height = height;
++						Player::has_custom_resolution = true;
++					} else {
++						Output::Warning("Screen size {}x{} is not supported", width, height);
++					}
+ 				}
+ 			}
+ 		}
 --- a/src/scene.cpp
 +++ b/src/scene.cpp
 @@ -44,6 +44,7 @@
@@ -521,3 +567,26 @@
  }
  
  inline bool Transition::IsActive() const {
+--- a/src/window_numberinput.cpp
++++ b/src/window_numberinput.cpp
+@@ -26,6 +26,7 @@
+ #include "font.h"
+ #include "player.h"
+ 
++#include <algorithm>
+ #include <cstdio>
+ #include <fmt/format.h>
+ 
+@@ -98,11 +99,7 @@
+ 
+ void Window_NumberInput::SetMaxDigits(int idigits_max) {
+ 	// Up to 10 digits (highest 32 bit number)
+-	int top = std::max(10, idigits_max);
+-	digits_max =
+-		(idigits_max > top) ? top :
+-		(idigits_max <= 0) ? 1 :
+-		idigits_max;
++	digits_max = std::clamp(idigits_max, 1, 10);
+ 	ResetIndex();
+ 	UpdateCursorRect();
+ 	Refresh();
