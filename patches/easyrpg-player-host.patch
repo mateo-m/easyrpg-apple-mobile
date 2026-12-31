@@ -1,0 +1,139 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -657,6 +657,10 @@
+ 	set(PLAYER_BUILD_EXECUTABLE OFF)
+ 	add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/builds/libretro)
+ 	target_link_libraries(${PROJECT_NAME} retro_common)
++elseif(PLAYER_TARGET_PLATFORM STREQUAL "host")
++	target_compile_definitions(${PROJECT_NAME} PUBLIC PLAYER_UI=HostUi USE_HOST_UI)
++	target_include_directories(${PROJECT_NAME} PUBLIC ${PLAYER_HOST_SOURCE_DIR})
++	set(PLAYER_BUILD_EXECUTABLE OFF)
+ elseif(PLAYER_TARGET_PLATFORM STREQUAL "3ds")
+ 	target_compile_definitions(${PROJECT_NAME} PUBLIC PLAYER_UI=CtrUi PLAYER_NINTENDO)
+ 	target_compile_options(${PROJECT_NAME} PUBLIC -Wno-psabi) # Remove abi warning after devkitarm ships newer gcc
+@@ -1464,6 +1468,11 @@
+ 		if(WIN32)
+ 			set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT easyrpg_libretro)
+ 		endif()
++	elseif(PLAYER_TARGET_PLATFORM STREQUAL "host")
++		add_library(easyrpg_host STATIC
++			${PLAYER_HOST_SOURCE_DIR}/easyrpg_core.cpp
++			${PLAYER_HOST_SOURCE_DIR}/host_audio.cpp)
++		target_link_libraries(easyrpg_host ${PROJECT_NAME})
+ 	elseif(ANDROID AND ${PLAYER_TARGET_PLATFORM} MATCHES "^SDL.*$")
+ 		add_library(easyrpg_android
+ 			src/platform/android/android.cpp
+--- a/src/baseui.cpp
++++ b/src/baseui.cpp
+@@ -28,6 +28,8 @@
+ #  include "platform/sdl/sdl_ui.h"
+ #elif USE_LIBRETRO
+ #  include "platform/libretro/ui.h"
++#elif defined(USE_HOST_UI)
++#  include "host_ui.h"
+ #elif defined(__3DS__)
+ #  include "platform/3ds/ui.h"
+ #elif defined(__vita__)
+--- a/src/input_buttons_desktop.cpp
++++ b/src/input_buttons_desktop.cpp
+@@ -16,7 +16,7 @@
+  */
+ 
+ // FIXME: Move in platform/generic (?) and handle with CMake
+-#if !(defined(OPENDINGUX) || defined(PLAYER_NINTENDO) || defined(PLAYER_UI))
++#if defined(USE_HOST_UI) || !(defined(OPENDINGUX) || defined(PLAYER_NINTENDO) || defined(PLAYER_UI))
+ 
+ // Headers
+ #include "input_buttons.h"
+--- a/src/output.cpp
++++ b/src/output.cpp
+@@ -31,6 +31,9 @@
+ #endif
+ 
+ #include "output.h"
++#ifdef USE_HOST_UI
++#  include "host_ui.h"
++#endif
+ #include "graphics.h"
+ #include "filefinder.h"
+ #include "input.h"
+@@ -270,6 +273,10 @@
+ 
+ void Output::ErrorStr(std::string const& err) {
+ 	WriteLog(LogLevel::Error, err);
++#ifdef USE_HOST_UI
++	// The game is one part of the host process, so it must not call exit.
++	throw Host::Failure{err};
++#endif
+ 	std::string error = "Error:\n" + err + "\n\nEasyRPG Player will close now.";
+ 
+ 	static bool recursive_call = false;
+--- a/src/player.cpp
++++ b/src/player.cpp
+@@ -81,6 +81,9 @@
+ #include <lcf/scope_guard.h>
+ #include <lcf/log_handler.h>
+ #include "baseui.h"
++#ifdef USE_HOST_UI
++#  include "host_ui.h"
++#endif
+ #include "game_clock.h"
+ #include "message_overlay.h"
+ #include "audio_midi.h"
+@@ -336,6 +339,9 @@
+ 	if (Input::IsSystemPressed(Input::FAST_FORWARD_B)) {
+ 		speed = Input::GetInputSource()->GetConfig().speed_modifier_b.Get();
+ 	}
++#ifdef USE_HOST_UI
++	speed *= Host::GetSpeed();
++#endif
+ 	Game_Clock::SetGameSpeedFactor(speed);
+ 
+ 	if (Main_Data::game_quit) {
+--- a/src/system.h
++++ b/src/system.h
+@@ -37,6 +37,9 @@
+ // libretro must be first to prevent conflicts with other defines
+ #  define SUPPORT_JOYSTICK
+ #  define SUPPORT_JOYSTICK_AXIS
++#elif defined(USE_HOST_UI)
++#  define SUPPORT_KEYBOARD
++#  define SUPPORT_MOUSE
+ #elif defined(OPENDINGUX)
+ #  include <sys/types.h>
+ #elif defined(__ANDROID__)
+--- a/src/transition.h
++++ b/src/transition.h
+@@ -116,6 +116,9 @@
+ 	bool FromErase() const;
+ 	bool ToErase() const;
+ 
++	/** Forgets the transition of a game that stopped, so the next game can start one. */
++	void Reset();
++
+ private:
+ 	Transition();
+ 	void Init(Type type, Scene *linked_scene, int duration, bool erase);
+@@ -165,6 +168,22 @@
+ 
+ inline void Transition::InitErase(Type type, Scene *linked_scene, int duration) {
+ 	Init(type, linked_scene, duration, true);
++}
++
++inline void Transition::Reset() {
++	screen1.reset();
++	screen2.reset();
++	random_block_transition.reset();
++	transition_type = TransitionNone;
++	scene = nullptr;
++	current_frame = 0;
++	total_frames = 0;
++	from_erase = false;
++	to_erase = false;
++	flash = {};
++	flash_power = 0;
++	flash_duration = 0;
++	flash_iterations = 0;
+ }
+ 
+ inline bool Transition::IsActive() const {
