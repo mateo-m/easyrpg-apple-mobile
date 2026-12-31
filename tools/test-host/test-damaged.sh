@@ -239,8 +239,9 @@ printf '[Game]\nEngine=rpg2k3e\n' >"$work/no-start/EasyRPG.ini"
 printf '\012LcfMapTree\001\000\000\001\000' >"$work/no-start/RPG_RT.lmt"
 check no-start '^\[ended\] The game has no start location set' 'wait 2\n'
 
-# damaged_save <name> <chunks>: a game with an actor and an event, and a save where the
-# hero stands on map 1. The title starts on Load, because there is a save.
+# damaged_save <name> <chunks>: a game with an actor and an event, and a save
+# where the hero stands on map 1. The title starts on Load, because there is a
+# save.
 damaged_save() {
     game "$1" "$database"'\013\003\001\001\000' "$(event "$(command 12010 0 1 0 0 0 0)")"
     # shellcheck disable=SC2059
@@ -265,3 +266,61 @@ damaged_save lost-class "$(hero '')$(chunk 108 '\001\001'"$(chunk 31 '\207\377\3
 
 # A picture shows a window that the save does not have.
 damaged_save lost-window "$(chunk 103 '\001\001'"$(chunk 1 a)$(chunk 202 '\001')"'\000')$(hero '')"
+
+# The first actor wears 300000 things that do not exist.
+damaged_save long-equipment "$(hero '')$(chunk 108 '\001\001'"$(chunk 61 "$(repeat 300000 '\011\000')")"'\000')"
+
+# menu_save <name> <chunks of the database> <chunks of the actor> <chunks of the
+# inventory> <steps in the menu>: a save as above, and an event that opens the
+# menu, which starts on the items
+menu_save() {
+    game "$1" "$database"'\013\003\001\001\000'"$2" "$(event "$(command 11950 0)")"
+    # shellcheck disable=SC2059
+    printf '\013LcfSaveData'"$(hero '')$(chunk 108 '\001\001'"$3"'\000')$(chunk 109 "$(chunk 1 '\001')$(chunk 2 '\001\000')$4"'\000')" >"$work/$1/Save01.lsd"
+    check "$1" "$runs" 'wait 1.5\nkey 40\nwait 1\nkey 40\nwait 1.5\nkey 40\nwait 2.5\n'"$5"'wait 1\n'
+}
+open_skills='key 81\nwait 0.5\nkey 40\nwait 0.5\nkey 40\n'
+
+# The first actor has the skills 9, 8 and 7, which do not exist.
+menu_save lost-skills '' "$(chunk 51 '\003')$(chunk 52 '\011\000\010\000\007\000')" '' "$open_skills"
+
+# The first actor has a skill with an attribute that does not exist.
+menu_save lost-attribute "$(chunk 12 '\001\001'"$(chunk 43 '\001')$(chunk 44 '\001')"'\000')" \
+    "$(chunk 51 '\001')$(chunk 52 '\001\000')" '' "$open_skills"
+
+# This game is not damaged. A special item has the flag of equipment that uses a
+# skill, and the skill goes to a place, but there is no place to go to.
+menu_save no-destination \
+    "$(chunk 12 '\001\001'"$(chunk 8 '\001')$(chunk 12 '\002')"'\000')$(chunk 13 '\001\001'"$(chunk 3 '\011')$(chunk 71 '\001')"'\000')" '' \
+    "$(chunk 11 '\001')$(chunk 12 '\001\000')$(chunk 13 '\001')$(chunk 14 '\000')" \
+    'key 40\nwait 0.7\nkey 40\nwait 0.7\nkey 40\n'
+
+# battle <name> <engine> <chunks of the actor> <chunks of the database>: a game
+# that starts a battle with two strong enemies
+battle() {
+    enemy=$(chunk 4 "$(number 9999)")$(chunk 6 "$(number 999)")$(chunk 9 "$(number 999)")$(chunk 42 '\001\001\000')
+    members='\002\001'$(chunk 1 '\001')'\000\002'$(chunk 1 '\001')'\000'
+    game "$1" "$database$(chunk 11 '\001\001'"$3"'\000')$(chunk 14 '\001\001'"$enemy"'\000')$(
+        chunk 15 '\001\001'"$(chunk 2 "$members")"'\000'
+    )$4" "$(event "$(command 10710 0 0 1 0 0 0 0)")"
+    printf '[Game]\nEngine=%s\n' "$2" >"$work/$1/EasyRPG.ini"
+}
+fight="$new_game"'wait 2\n'$(repeat 12 'key 40\nwait 0.8\n')'wait 3\n'
+
+# The hero dies, and the state for that lets a battler act.
+for engine in rpg2k rpg2k3; do
+    battle "weak-death-$engine" "$engine" '' "$(chunk 18 '\001\001\000')"
+    check "weak-death-$engine" "$runs" "$fight"
+done
+
+# The first pose of the hero shows battle animation 9, which does not exist.
+pose=$(chunk 4 '\001')$(chunk 5 '\011')
+battle lost-animation rpg2k3 '' "$(chunk 32 '\001\001'"$(chunk 10 '\001\001'"$pose"'\000')"'\000')"
+check lost-animation 'Invalid battle animation ID 9' "$fight"
+
+# This game is not damaged. The hero starts with a cursed shield, and the game
+# stops in a battle.
+curse=$(chunk 3 '\002')$(chunk 63 '\002')$(chunk 64 '\000\001')$(chunk 68 '\001')
+battle cursed-battle rpg2k3 "$(chunk 51 '\000\000\001\000\000\000\000\000\000\000')" \
+    "$(chunk 13 '\001\001'"$curse"'\000')$(chunk 18 '\002\001\000\002'"$(chunk 2 '\001')"'\000')"
+check cursed-battle "$runs" "$new_game"'wait 2\nstop\n'

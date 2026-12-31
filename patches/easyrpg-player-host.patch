@@ -103,7 +103,15 @@
  			corefile.seekg(filebase, std::ios_base::beg);
 --- a/src/game_actor.cpp
 +++ b/src/game_actor.cpp
-@@ -396,6 +396,14 @@
+@@ -113,6 +113,7 @@
+ 	}
+ 
+ 	data = std::move(save);
++	data.equipped.resize(5);
+ 
+ 	if (Player::IsRPG2k()) {
+ 		data.two_weapon = dbActor->two_weapon;
+@@ -396,6 +397,14 @@
  	ResetEquipmentStates(true);
  }
  
@@ -118,7 +126,7 @@
  int Game_Actor::GetBaseMaxHp(bool mod) const {
  	int n = 0;
  	// Special handling for games that use a level of 0 -> Return 0 Hp
-@@ -404,9 +412,7 @@
+@@ -404,9 +413,7 @@
  		// Looks like RPG_RT only applies Class changes (class_id > 0 - 20kdc)
  		// when the class was changed by the ChangeClass event, otherwise it uses
  		// the normal actor attributes.
@@ -129,7 +137,7 @@
  	}
  
  	if (mod)
-@@ -422,9 +428,7 @@
+@@ -422,9 +429,7 @@
  int Game_Actor::GetBaseMaxSp(bool mod) const {
  	int n = 0;
  	if (GetLevel() > 0) {
@@ -140,7 +148,7 @@
  	}
  
  	if (mod)
-@@ -476,9 +480,7 @@
+@@ -476,9 +481,7 @@
  int Game_Actor::GetBaseAtk(Weapon weapon, bool mod, bool equip) const {
  	int n = 0;
  	if (GetLevel() > 0) {
@@ -151,7 +159,7 @@
  	}
  
  	if (mod) {
-@@ -499,9 +501,7 @@
+@@ -499,9 +502,7 @@
  int Game_Actor::GetBaseDef(Weapon weapon, bool mod, bool equip) const {
  	int n = 0;
  	if (GetLevel() > 0) {
@@ -162,7 +170,7 @@
  	}
  
  	if (mod) {
-@@ -522,9 +522,7 @@
+@@ -522,9 +523,7 @@
  int Game_Actor::GetBaseSpi(Weapon weapon, bool mod, bool equip) const {
  	int n = 0;
  	if (GetLevel() > 0) {
@@ -173,7 +181,7 @@
  	}
  
  	if (mod) {
-@@ -545,9 +543,7 @@
+@@ -545,9 +544,7 @@
  int Game_Actor::GetBaseAgi(Weapon weapon, bool mod, bool equip) const {
  	int n = 0;
  	if (GetLevel() > 0) {
@@ -184,6 +192,16 @@
  	}
  
  	if (mod) {
+@@ -1263,7 +1260,8 @@
+ 	}
+ 
+ 	// Remove invalid skills
+-	for (int16_t skill_id : GetSkills()) {
++	const auto skills = GetSkills();
++	for (int16_t skill_id : skills) {
+ 		const lcf::rpg::Skill* skill = lcf::ReaderUtil::GetElement(lcf::Data::skills, skill_id);
+ 		if (!skill) {
+ 			Output::Warning("Actor {}: Removing invalid skill {}", GetId(), skill_id);
 --- a/src/game_actor.h
 +++ b/src/game_actor.h
 @@ -975,6 +975,7 @@
@@ -194,6 +212,18 @@
  	void AdjustEquipmentStates(const lcf::rpg::Item* item, bool add, bool allow_battle_states);
  	void Fixup();
  
+--- a/src/game_battle.cpp
++++ b/src/game_battle.cpp
+@@ -137,7 +137,8 @@
+ 	// If there are active characters, but all of them are in a state with Restriction "Do Nothing" and 0% recovery probability (including death), it's game over
+ 	// Physical recovery doesn't matter in this case
+ 	for (auto& actor : Main_Data::game_party->GetActors()) {
+-		if (!actor->IsHidden() && actor->CanActOrRecoverable()) {
++		// The database can have a state 1 (death) without that restriction.
++		if (actor->Exists() && actor->CanActOrRecoverable()) {
+ 			return false;
+ 		}
+ 	}
 --- a/src/game_character.cpp
 +++ b/src/game_character.cpp
 @@ -142,10 +142,10 @@
@@ -702,6 +732,22 @@
  	for (size_t i = 0; i < tiles.size(); ++i) {
  		if (tiles[i] == old_id) {
  			tiles[i] = (uint8_t) new_id;
+--- a/src/game_party.cpp
++++ b/src/game_party.cpp
+@@ -291,7 +291,12 @@
+ 	const auto* skill = lcf::ReaderUtil::GetElement(lcf::Data::skills, item->skill_id);
+ 	const bool in_battle = Game_Battle::IsBattleRunning();
+ 
+-	if (item->use_skill) {
++	// Only equipment uses this flag, but the editor keeps it when the type changes.
++	// The menu runs the skill of a special item, and both types need a target.
++	const bool leaves_map = item->type == lcf::rpg::Item::Type_special && skill
++		&& (skill->type == lcf::rpg::Skill::Type_teleport || skill->type == lcf::rpg::Skill::Type_escape);
++
++	if (item->use_skill && !leaves_map) {
+ 		// RPG_RT BUG: Does not check if skill is usable.
+ 		return skill &&
+ 			(in_battle
 --- a/src/game_pictures.cpp
 +++ b/src/game_pictures.cpp
 @@ -94,6 +94,8 @@
@@ -1565,7 +1611,16 @@
  	Game_Clock::SetGameSpeedFactor(speed);
  
  	if (Main_Data::game_quit) {
-@@ -773,9 +779,16 @@
+@@ -442,6 +448,8 @@
+ 	auto ret = FileFinder::Root().OpenOutputStream("/tmp/message.png", std::ios_base::binary | std::ios_base::out | std::ios_base::trunc);
+ 	if (ret) Output::TakeScreenshot(ret);
+ #endif
++	// A battle ends when its scene goes away, and new objects must not see it.
++	Scene::old_instances.clear();
+ 	Player::ResetGameObjects();
+ 	Font::Dispose();
+ 	Graphics::Quit();
+@@ -773,9 +781,16 @@
  				game_title = lcf::ReaderUtil::Recode(title, encoding);
  				no_rtp_warning_flag = ini.Get("RPG_RT", "FullPackageFlag", "0") == "1" ? true : no_rtp_flag;
  				if (ini.HasValue("RPG_RT", "WinW") || ini.HasValue("RPG_RT", "WinH")) {
@@ -1585,7 +1640,7 @@
  				}
  			}
  		}
-@@ -1060,6 +1073,35 @@
+@@ -1060,6 +1075,54 @@
  	}
  }
  
@@ -1618,19 +1673,39 @@
 +	}
 +}
 +
++// The game looks up each state and attribute that a skill or an item lists.
++static void CutUnknownStatesAndAttributes() {
++	auto cut = [](lcf::DBBitArray& list, size_t count) {
++		if (list.size() > count) {
++			list = lcf::DBBitArray(list.begin(), std::next(list.begin(), count));
++		}
++	};
++	const auto states = lcf::Data::states.size();
++	const auto attributes = lcf::Data::attributes.size();
++	for (auto& skill : lcf::Data::skills) {
++		cut(skill.state_effects, states);
++		cut(skill.attribute_effects, attributes);
++	}
++	for (auto& item : lcf::Data::items) {
++		cut(item.state_set, states);
++		cut(item.attribute_set, attributes);
++	}
++}
++
  void Player::LoadDatabase() {
  	// Load lcf::Database
  	lcf::Data::Clear();
-@@ -1144,6 +1186,8 @@
+@@ -1144,6 +1207,9 @@
  			FileExtGuesser::GuessAndAddLmuExtension(FileFinder::Game(), *meta, fileext_map);
  		}
  	}
 +
 +	CutMapTreeLoops();
++	CutUnknownStatesAndAttributes();
  }
  
  void Player::LoadFonts() {
-@@ -1328,6 +1372,9 @@
+@@ -1328,6 +1394,9 @@
  void Player::SetupPlayerSpawn() {
  	int map_id = Player::start_map_id == -1 ?
  		lcf::Data::treemap.start.party_map_id : Player::start_map_id;
@@ -1733,6 +1808,27 @@
  	};
  	void StartPendingTeleport(TeleportParams tp);
  	void FinishPendingTeleport(TeleportParams tp);
+--- a/src/sprite_actor.cpp
++++ b/src/sprite_actor.cpp
+@@ -86,7 +86,7 @@
+ 			}
+ 			// Is a battle charset animation
+ 			static const int frames[] = {0,1,2,1,0};
+-			int frame = (battler->IsDefending() ? 0 : (normal_attacking ? std::min(2, cycle / 10) : frames[cycle / 10]));
++			int frame = (battler->IsDefending() ? 0 : (normal_attacking ? std::min(2, cycle / 10) : frames[std::min(4, cycle / 10)]));
+ 
+ 			if (battler->IsDirectionFlipped()) {
+ 				frame = 2 - frame;
+@@ -174,8 +174,8 @@
+ 			} else {
+ 				animation.reset(new BattleAnimationBattler(*battle_anim, { battler }));
+ 				animation->SetZ(GetZ());
++				animation->SetInvert(battler->IsDirectionFlipped());
+ 			}
+-			animation->SetInvert(battler->IsDirectionFlipped());
+ 		}
+ 		else {
+ 			do_not_draw = sprite_file.empty();
 --- a/src/sprite_picture.cpp
 +++ b/src/sprite_picture.cpp
 @@ -74,7 +74,9 @@
