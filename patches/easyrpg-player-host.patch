@@ -1773,6 +1773,19 @@
  	/** Contains name of the Scenes. For debug purposes. */
  	static const char scene_names[SceneMax][12];
  
+--- a/src/scene_battle_rpg2k3.cpp
++++ b/src/scene_battle_rpg2k3.cpp
+@@ -2412,7 +2412,9 @@
+ 				// range is set to "Single Enemy"
+ 				if (action->GetWeaponData()->attack_all) {
+ 					if (action->GetWeaponData()->ranged_target == lcf::rpg::Item::Target_single) {
+-						cba_ranged.emplace_back(*action->GetOriginalSingleTarget(), nullptr);
++						// An attack on the enemy party has no single target.
++						auto* single_target = action->GetOriginalSingleTarget();
++						cba_ranged.emplace_back(single_target ? *single_target : *action->GetTarget(), nullptr);
+ 					} else if (action->GetWeaponData()->ranged_target == lcf::rpg::Item::Target_center) {
+ 						std::vector<Game_Battler*> enemies;
+ 						Main_Data::game_enemyparty->GetActiveBattlers(enemies);
 --- a/src/scene_file.cpp
 +++ b/src/scene_file.cpp
 @@ -47,7 +47,7 @@

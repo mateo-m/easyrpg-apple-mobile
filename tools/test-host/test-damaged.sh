@@ -324,3 +324,13 @@ curse=$(chunk 3 '\002')$(chunk 63 '\002')$(chunk 64 '\000\001')$(chunk 68 '\001'
 battle cursed-battle rpg2k3 "$(chunk 51 '\000\000\001\000\000\000\000\000\000\000')" \
     "$(chunk 13 '\001\001'"$curse"'\000')$(chunk 18 '\002\001\000\002'"$(chunk 2 '\001')"'\000')"
 check cursed-battle "$runs" "$new_game"'wait 2\nstop\n'
+
+# This game is not damaged. The weapon of the hero shoots at all enemies, and the
+# picture of the shot goes to one enemy.
+bow=$(chunk 3 '\001')$(chunk 23 '\001')$(chunk 70 '\001\001'"$(chunk 8 '\001')"'\000')
+poses=$(chunk 10 '\004\001\000\002\000\003\000\004\000')$(chunk 11 '\001\001\000')
+weak=$(chunk 42 '\001\001\000')
+strong=$(chunk 8 '\001')$(chunk 31 "$(repeat 6 '\347\003')")
+battle shot-at-all rpg2k3 "$strong$(chunk 23 '\001')$(chunk 51 '\001\000\000\000\000\000\000\000\000\000')" \
+    "$(chunk 13 '\001\001'"$bow"'\000')$(chunk 14 '\001\001'"$weak"'\000')$(chunk 32 '\001\001'"$poses"'\000')"
+check shot-at-all "$runs" "$new_game"'wait 6\n'
