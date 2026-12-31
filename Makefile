@@ -255,10 +255,19 @@ $(DONE)/icu: $(ICU_NATIVE)/.built
 libraries: $(addprefix $(DONE)/,$(LIBRARIES))
 
 # ---------------------------------------------------------------------
-# liblcf (submodule), which reads the files of a game.
+# liblcf (submodule) with its patches on a copy, which reads the files of
+# a game.
 # ---------------------------------------------------------------------
-$(DONE)/liblcf: $(DONE)/expat $(DONE)/inih $(DONE)/icu
-	$(CMAKE) -S $(SOURCES)/liblcf -B $(BUILD)/liblcf $(CMAKE_ARGS) \
+LCF_PATCHES := $(sort $(wildcard $(ROOT)/patches/liblcf-*.patch))
+
+$(SRC)/liblcf/.patched: $(LCF_PATCHES) $(SOURCES)/liblcf/CMakeLists.txt
+	rm -rf $(SRC)/liblcf && mkdir -p $(SRC)/liblcf
+	git -C $(SOURCES)/liblcf archive HEAD | tar -x -C $(SRC)/liblcf
+	for patch in $(LCF_PATCHES); do patch -d $(SRC)/liblcf -p1 < $$patch || exit 1; done
+	touch $@
+
+$(DONE)/liblcf: $(SRC)/liblcf/.patched $(DONE)/expat $(DONE)/inih $(DONE)/icu
+	$(CMAKE) -S $(SRC)/liblcf -B $(BUILD)/liblcf $(CMAKE_ARGS) \
 		-DCMAKE_C_FLAGS="$(TARGET_FLAG)" -DCMAKE_CXX_FLAGS="$(TARGET_FLAG)" \
 		-DLIBLCF_UPDATE_MIMEDB=OFF -DLIBLCF_ENABLE_TOOLS=OFF -DLIBLCF_ENABLE_TESTS=OFF
 	cmake --build $(BUILD)/liblcf -j $(JOBS)
@@ -266,9 +275,9 @@ $(DONE)/liblcf: $(DONE)/expat $(DONE)/inih $(DONE)/icu
 	@mkdir -p $(dir $@) && touch $@
 
 # ---------------------------------------------------------------------
-# EasyRPG Player (submodule) with patches/ on a copy of it, and src/.
+# EasyRPG Player (submodule) with its patches on a copy, and src/.
 # ---------------------------------------------------------------------
-PLAYER_PATCHES := $(sort $(wildcard $(ROOT)/patches/*.patch))
+PLAYER_PATCHES := $(sort $(wildcard $(ROOT)/patches/easyrpg-player-*.patch))
 
 $(SRC)/player/.patched: $(PLAYER_PATCHES) $(SOURCES)/easyrpg-player/CMakeLists.txt
 	rm -rf $(SRC)/player && mkdir -p $(SRC)/player

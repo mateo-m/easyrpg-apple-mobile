@@ -1,0 +1,189 @@
+--- a/src/lcf/reader_lcf.h
++++ b/src/lcf/reader_lcf.h
+@@ -130,6 +130,15 @@
+ 	int ReadInt();
+ 
+ 	/**
++	 * Reads a compressed integer that counts the bytes or the elements
++	 * after it.
++	 *
++	 * @return The integer, or the number of bytes left in the file when
++	 *         that is less, which happens in a damaged file.
++	 */
++	uint32_t ReadLength();
++
++	/**
+ 	 * Reads a compressed 64bit unsigned integer from the stream.
+ 	 *
+ 	 * @return The decompressed integer.
+@@ -237,6 +246,8 @@
+ 	std::istream& stream;
+ 	/** Cached file stream offset */
+ 	int64_t offset;
++	/** Size of the file, or -1 when the stream does not know it */
++	int64_t file_size;
+ 	/** Contains the last set error. */
+ 	static std::string error_str;
+ 	/** The internal Encoder */
+--- a/src/ldb_eventcommand.cpp
++++ b/src/ldb_eventcommand.cpp
+@@ -40,12 +40,12 @@
+ 	stream.Read(event_command.code);
+ 	if (event_command.code != 0) {
+ 		stream.Read(event_command.indent);
+-		stream.ReadString(event_command.string, stream.ReadInt());
++		stream.ReadString(event_command.string, stream.ReadLength());
+ 
+ 		auto& param_buf = stream.IntBuffer();
+ 
+ 		param_buf.clear();
+-		for (int i = stream.ReadInt(); i > 0; i--) {
++		for (uint32_t i = stream.ReadLength(); i > 0; i--) {
+ 			param_buf.push_back(stream.ReadInt());
+ 		}
+ 		if (!param_buf.empty()) {
+--- a/src/ldb_reader.cpp
++++ b/src/ldb_reader.cpp
+@@ -66,7 +66,7 @@
+ 		return nullptr;
+ 	}
+ 	std::string header;
+-	reader.ReadString(header, reader.ReadInt());
++	reader.ReadString(header, reader.ReadLength());
+ 	if (header.length() != 11) {
+ 		LcfReader::SetError("This is not a valid RPG2000 database.");
+ 		return nullptr;
+--- a/src/lmt_reader.cpp
++++ b/src/lmt_reader.cpp
+@@ -62,7 +62,7 @@
+ 		return nullptr;
+ 	}
+ 	std::string header;
+-	reader.ReadString(header, reader.ReadInt());
++	reader.ReadString(header, reader.ReadLength());
+ 	if (header.length() != 10) {
+ 		LcfReader::SetError("This is not a valid RPG2000 map tree.");
+ 		return nullptr;
+--- a/src/lmt_treemap.cpp
++++ b/src/lmt_treemap.cpp
+@@ -28,7 +28,7 @@
+  */
+ void RawStruct<rpg::TreeMap>::ReadLcf(rpg::TreeMap& ref, LcfReader& stream, uint32_t /* length */) {
+ 	Struct<rpg::MapInfo>::ReadLcf(ref.maps, stream);
+-	for (int i = stream.ReadInt(); i > 0; i--)
++	for (uint32_t i = stream.ReadLength(); i > 0; i--)
+ 		ref.tree_order.push_back(stream.ReadInt());
+ 	ref.active_node = stream.ReadInt();
+ 	Struct<rpg::Start>::ReadLcf(ref.start, stream);
+--- a/src/lmu_movecommand.cpp
++++ b/src/lmu_movecommand.cpp
+@@ -45,11 +45,11 @@
+ 			stream.Read(ref.parameter_a);
+ 			break;
+ 		case rpg::MoveCommand::Code::change_graphic:
+-			stream.ReadString(ref.parameter_string, stream.ReadInt());
++			stream.ReadString(ref.parameter_string, stream.ReadLength());
+ 			stream.Read(ref.parameter_a);
+ 			break;
+ 		case rpg::MoveCommand::Code::play_sound_effect:
+-			stream.ReadString(ref.parameter_string, stream.ReadInt());
++			stream.ReadString(ref.parameter_string, stream.ReadLength());
+ 			stream.Read(ref.parameter_a);
+ 			stream.Read(ref.parameter_b);
+ 			stream.Read(ref.parameter_c);
+--- a/src/lmu_reader.cpp
++++ b/src/lmu_reader.cpp
+@@ -68,7 +68,7 @@
+ 		return {};
+ 	}
+ 	std::string header;
+-	reader.ReadString(header, reader.ReadInt());
++	reader.ReadString(header, reader.ReadLength());
+ 	if (header.length() != 10) {
+ 		LcfReader::SetError("This is not a valid RPG2000 map.");
+ 		return {};
+--- a/src/lsd_reader.cpp
++++ b/src/lsd_reader.cpp
+@@ -85,7 +85,7 @@
+ 		return {};
+ 	}
+ 	std::string header;
+-	reader.ReadString(header, reader.ReadInt());
++	reader.ReadString(header, reader.ReadLength());
+ 	if (header.length() != 11) {
+ 		LcfReader::SetError("This is not a valid RPG2000 save.");
+ 		return {};
+--- a/src/reader_lcf.cpp
++++ b/src/reader_lcf.cpp
+@@ -7,6 +7,7 @@
+  * file that was distributed with this source code.
+  */
+ 
++#include <algorithm>
+ #include <cstdarg>
+ #include <cstdio>
+ #include <iomanip>
+@@ -27,6 +28,13 @@
+ 	, encoder(std::move(encoding))
+ {
+ 	offset = filestream.tellg();
++	file_size = -1;
++	if (filestream.good()) {
++		filestream.seekg(0, std::ios_base::end);
++		file_size = filestream.tellg();
++		filestream.clear();
++		filestream.seekg(offset, std::ios_base::beg);
++	}
+ }
+ 
+ size_t LcfReader::Read0(void *ptr, size_t size, size_t nmemb) {
+@@ -104,6 +112,14 @@
+ 	return loops > 5 ? 0 : value;
+ }
+ 
++uint32_t LcfReader::ReadLength() {
++	const uint32_t length = ReadInt();
++	if (file_size < 0) {
++		return length;
++	}
++	return static_cast<uint32_t>(std::min<int64_t>(length, std::max<int64_t>(file_size - offset, 0)));
++}
++
+ uint64_t LcfReader::ReadUInt64() {
+ 	uint64_t value = 0;
+ 	unsigned char temp = 0;
+@@ -232,7 +248,8 @@
+ }
+ 
+ bool LcfReader::Eof() const {
+-	return stream.eof();
++	// A failed seek does not set the end-of-file bit.
++	return !stream.good();
+ }
+ 
+ void LcfReader::Seek(size_t pos, SeekMode mode) {
+--- a/src/reader_struct_impl.h
++++ b/src/reader_struct_impl.h
+@@ -69,7 +69,7 @@
+ 		if (chunk_info.ID == 0)
+ 			break;
+ 
+-		chunk_info.length = stream.ReadInt();
++		chunk_info.length = stream.ReadLength();
+ 
+ 		auto it = field_map.find(chunk_info.ID);
+ 		if (it != field_map.end()) {
+@@ -220,9 +220,10 @@
+ 
+ template <class S>
+ void Struct<S>::ReadLcf(std::vector<S>& vec, LcfReader& stream) {
+-	int count = stream.ReadInt();
+-	vec.resize(count);
+-	for (int i = 0; i < count; i++) {
++	const uint32_t count = stream.ReadLength();
++	vec.clear();
++	for (uint32_t i = 0; i < count && !stream.Eof(); i++) {
++		vec.emplace_back();
+ 		IDReader::ReadID(vec[i], stream);
+ 		TypeReader<S>::ReadLcf(vec[i], stream, 0);
+ 	}
