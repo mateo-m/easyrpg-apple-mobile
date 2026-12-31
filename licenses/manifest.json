@@ -1,0 +1,245 @@
+[
+  {
+    "name": "easyrpg-apple-mobile",
+    "license": "GPL-3.0 with additional terms",
+    "files": [
+      "licenses/easyrpg-apple-mobile.txt"
+    ]
+  },
+  {
+    "name": "EasyRPG Player",
+    "license": "GPL-3.0 or later",
+    "files": [
+      "licenses/easyrpg-player.txt",
+      "sources/easyrpg-player/COPYING"
+    ]
+  },
+  {
+    "name": "EasyRPG logos",
+    "license": "CC BY-SA 4.0",
+    "files": [
+      "licenses/easyrpg-logos.txt"
+    ]
+  },
+  {
+    "name": "EasyRPG RTP",
+    "license": "CC BY 4.0",
+    "files": [
+      "licenses/easyrpg-rtp.txt",
+      "sources/rtp/AUTHORS.md",
+      "sources/rtp/COPYING"
+    ]
+  },
+  {
+    "name": "liblcf",
+    "license": "MIT",
+    "archives": [
+      "liblcf.a"
+    ],
+    "files": [
+      "sources/liblcf/COPYING"
+    ]
+  },
+  {
+    "name": "FMMidi",
+    "license": "BSD 3-Clause",
+    "files": [
+      {
+        "path": "sources/easyrpg-player/src/midisynth.cpp",
+        "from": "Copyright (c) 2003-2006 yuno",
+        "to": "POSSIBILITY OF SUCH DAMAGE"
+      }
+    ]
+  },
+  {
+    "name": "dr_wav",
+    "license": "Public domain or MIT-0",
+    "files": [
+      {
+        "path": "sources/easyrpg-player/src/external/dr_wav.h",
+        "from": "ALTERNATIVE 2 - MIT No Attribution",
+        "to": "SOFTWARE."
+      }
+    ]
+  },
+  {
+    "name": "ttyp0",
+    "license": "ttyp0 License",
+    "files": [
+      "sources/easyrpg-player/resources/ttyp0/LICENSE"
+    ]
+  },
+  {
+    "name": "Baekmuk",
+    "license": "Baekmuk License",
+    "files": [
+      "licenses/baekmuk.txt"
+    ]
+  },
+  {
+    "name": "Shinonome",
+    "license": "Public domain",
+    "files": [
+      "licenses/shinonome.txt"
+    ]
+  },
+  {
+    "name": "WenQuanYi",
+    "license": "GPL-2.0 or later with font exception",
+    "files": [
+      "licenses/wenquanyi.txt"
+    ]
+  },
+  {
+    "name": "ICU",
+    "license": "Unicode License V3",
+    "archives": [
+      "libicu*.a"
+    ],
+    "files": [
+      "build/src/icu/LICENSE"
+    ]
+  },
+  {
+    "name": "Expat",
+    "license": "MIT",
+    "archives": [
+      "libexpat.a"
+    ],
+    "files": [
+      "build/src/expat/COPYING"
+    ]
+  },
+  {
+    "name": "inih",
+    "license": "BSD 3-Clause",
+    "archives": [
+      "libinih.a"
+    ],
+    "files": [
+      "build/src/inih/LICENSE.txt"
+    ]
+  },
+  {
+    "name": "libpng",
+    "license": "PNG Reference Library License",
+    "archives": [
+      "libpng16.a"
+    ],
+    "files": [
+      "build/src/libpng/LICENSE"
+    ]
+  },
+  {
+    "name": "FreeType",
+    "license": "FreeType License",
+    "archives": [
+      "libfreetype.a"
+    ],
+    "files": [
+      "build/src/freetype/docs/FTL.TXT"
+    ]
+  },
+  {
+    "name": "pixman",
+    "license": "MIT",
+    "archives": [
+      "libpixman-1.a"
+    ],
+    "files": [
+      "build/src/pixman/COPYING"
+    ]
+  },
+  {
+    "name": "{fmt}",
+    "license": "MIT",
+    "archives": [
+      "libfmt.a"
+    ],
+    "files": [
+      "build/src/fmt/LICENSE"
+    ]
+  },
+  {
+    "name": "JSON for Modern C++",
+    "license": "MIT",
+    "files": [
+      "build/src/json/LICENSE.MIT"
+    ]
+  },
+  {
+    "name": "libogg",
+    "license": "BSD 3-Clause",
+    "archives": [
+      "libogg.a"
+    ],
+    "files": [
+      "build/src/libogg/COPYING"
+    ]
+  },
+  {
+    "name": "libvorbis",
+    "license": "BSD 3-Clause",
+    "archives": [
+      "libvorbis.a",
+      "libvorbisfile.a"
+    ],
+    "files": [
+      "build/src/libvorbis/COPYING"
+    ]
+  },
+  {
+    "name": "Opus",
+    "license": "BSD 3-Clause",
+    "archives": [
+      "libopus.a"
+    ],
+    "files": [
+      "build/src/opus/COPYING"
+    ]
+  },
+  {
+    "name": "opusfile",
+    "license": "BSD 3-Clause",
+    "archives": [
+      "libopusfile.a"
+    ],
+    "files": [
+      "build/src/opusfile/COPYING"
+    ]
+  },
+  {
+    "name": "mpg123",
+    "license": "LGPL-2.1",
+    "archives": [
+      "libmpg123.a"
+    ],
+    "files": [
+      "build/src/mpg123/COPYING"
+    ]
+  },
+  {
+    "name": "libxmp-lite",
+    "license": "MIT",
+    "archives": [
+      "libxmp-lite.a"
+    ],
+    "files": [
+      {
+        "path": "build/src/libxmp-lite/README",
+        "from": "Copyright (C) 1996",
+        "to": "THE SOFTWARE."
+      }
+    ]
+  },
+  {
+    "name": "SpeexDSP",
+    "license": "BSD 3-Clause",
+    "archives": [
+      "libspeexdsp.a"
+    ],
+    "files": [
+      "build/src/speexdsp/COPYING"
+    ]
+  }
+]

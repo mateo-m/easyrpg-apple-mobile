@@ -1,0 +1,1 @@
+EasyRPG RTP, https://github.com/EasyRPG/RTP

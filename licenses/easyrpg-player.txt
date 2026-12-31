@@ -1,0 +1,7 @@
+EasyRPG Player, Copyright (C) EasyRPG Project and contributors, https://github.com/EasyRPG/Player
+
+This app contains a modified version of EasyRPG Player 0.8.2. The changes are in the patches folder of https://github.com/mateo-m/easyrpg-apple-mobile.
+
+EasyRPG Player is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+EasyRPG Player is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
