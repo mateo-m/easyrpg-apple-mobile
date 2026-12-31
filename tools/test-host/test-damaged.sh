@@ -334,3 +334,10 @@ strong=$(chunk 8 '\001')$(chunk 31 "$(repeat 6 '\347\003')")
 battle shot-at-all rpg2k3 "$strong$(chunk 23 '\001')$(chunk 51 '\001\000\000\000\000\000\000\000\000\000')" \
     "$(chunk 13 '\001\001'"$bow"'\000')$(chunk 14 '\001\001'"$weak"'\000')$(chunk 32 '\001\001'"$poses"'\000')"
 check shot-at-all "$runs" "$new_game"'wait 6\n'
+
+# This game is not damaged. The only hero leaves the party, and then enemies
+# attack from behind, so they act first.
+battle no-hero rpg2k3 '' "$(chunk 18 '\001\001\000')"
+# shellcheck disable=SC2059
+printf "$(event "$(command 10330 0 1 0 1)$(command 10710 0 0 1 0 0 1 0 2 0 0 0)")" >"$work/no-hero/Map0001.lmu"
+check no-hero "$runs" "$new_game"'wait 4\n'

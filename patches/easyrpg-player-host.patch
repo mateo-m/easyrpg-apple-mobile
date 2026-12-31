@@ -1775,7 +1775,20 @@
  
 --- a/src/scene_battle_rpg2k3.cpp
 +++ b/src/scene_battle_rpg2k3.cpp
-@@ -2412,7 +2412,9 @@
+@@ -949,8 +949,10 @@
+ 			}
+ 		}
+ 
+-		CheckBattleEndConditions();
+-		UpdateAtb();
++		// UpdateAtb gives the enemies their actions, which need a hero as target.
++		if (!CheckBattleEndConditions()) {
++			UpdateAtb();
++		}
+ 	}
+ 	return true;
+ }
+@@ -2412,7 +2414,9 @@
  				// range is set to "Single Enemy"
  				if (action->GetWeaponData()->attack_all) {
  					if (action->GetWeaponData()->ranged_target == lcf::rpg::Item::Target_single) {
