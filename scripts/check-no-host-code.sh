@@ -11,14 +11,12 @@ cd "$(dirname "$0")/.."
 
 status=0
 
-if git grep -niIE '(^|[^[:alnum:]_])(empo|mkxp-ios)([^[:alnum:]_]|$)' -- . ':!scripts/check-no-host-code.sh'
-then
+if git grep -niIE '(^|[^[:alnum:]_])(empo|mkxp-ios)([^[:alnum:]_]|$)' -- . ':!scripts/check-no-host-code.sh'; then
     echo "error: the lines above name a launcher" >&2
     status=1
 fi
 
-if git grep -nE '__attribute__ *\(\( *weak|weak_import|#pragma weak' -- src patches
-then
+if git grep -nE '__attribute__ *\(\( *weak|weak_import|#pragma weak' -- src patches; then
     echo "error: src/ or patches/ has a weak name" >&2
     status=1
 fi
