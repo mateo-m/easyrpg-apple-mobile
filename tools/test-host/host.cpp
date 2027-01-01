@@ -9,12 +9,11 @@
 //   speed <n>             pause               resume
 //   audio                 stop                shot <file.bmp>
 //   fps                   until <text>        press <usage> <text>
-//   sound
 //
 // "key" is a press and a release with no time between them. "until" waits for
 // a new log line that has the text. "press" does the same, and sends the key
-// once a second while it waits. "sound" prints the loudest sample that the core
-// played since the last "sound", from 0 to 32768.
+// once a second while it waits. The log has a line with "[sound]" when the core
+// plays its first note.
 
 #include <AudioToolbox/AudioToolbox.h>
 #include <dlfcn.h>
@@ -43,7 +42,9 @@ namespace {
 	int frame_height = 0;
 	std::atomic<int> frames{0};
 
-	std::atomic<int> loudest{0};
+	// Without a note, the synthesizer gives samples of 1.
+	constexpr int quietest_note = 100;
+	std::atomic<bool> played{false};
 
 	std::mutex log_mutex;
 	std::condition_variable log_changed;
@@ -130,7 +131,8 @@ extern "C" OSStatus AudioQueueEnqueueBuffer(AudioQueueRef queue, AudioQueueBuffe
 	for (size_t i = 0; i < buffer->mAudioDataByteSize / sizeof(int16_t); ++i) {
 		peak = std::max(peak, std::abs(int{samples[i]}));
 	}
-	for (int before = loudest; before < peak && !loudest.compare_exchange_weak(before, peak);) {
+	if (peak >= quietest_note && !played.exchange(true)) {
+		Log("[sound] " + std::to_string(peak));
 	}
 	return enqueue(queue, buffer, packets, descriptions);
 }
@@ -212,8 +214,6 @@ int main(int argc, char** argv) {
 			std::string path;
 			std::getline(words >> std::ws, path);
 			SaveBmp(path);
-		} else if (step == "sound") {
-			fprintf(stderr, "[sound] %d\n", loudest.exchange(0));
 		} else if (step == "fps") {
 			fprintf(stderr, "[fps] %.1f\n", easyrpg_fps());
 		} else if (!step.empty() && step[0] != '#') {
