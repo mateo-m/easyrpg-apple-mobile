@@ -23,6 +23,17 @@
  	elseif(ANDROID AND ${PLAYER_TARGET_PLATFORM} MATCHES "^SDL.*$")
  		add_library(easyrpg_android
  			src/platform/android/android.cpp
+--- a/src/audio_generic.cpp
++++ b/src/audio_generic.cpp
+@@ -241,7 +241,7 @@
+ 	chan.paused = true; // Pause channel so the audio thread doesn't work on it
+ 	chan.stopped = false; // Unstop channel so the audio thread doesn't delete it
+ 
+-	std::string_view name = filestream.GetName();
++	const std::string name = ToString(filestream.GetName());
+ 	if (!filestream) {
+ 		Output::Warning("BGM file not readable: {}", name);
+ 		return false;
 --- a/src/audio_resampler.cpp
 +++ b/src/audio_resampler.cpp
 @@ -258,7 +258,9 @@
