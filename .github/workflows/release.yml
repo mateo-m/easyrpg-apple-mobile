@@ -37,8 +37,11 @@ jobs:
       sdks: '["macosx"]'
       sanitizers: '["address", "thread"]'
 
+  lint:
+    uses: ./.github/workflows/lint.yml
+
   package:
-    needs: [build, sanitizers]
+    needs: [build, sanitizers, lint]
     if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
