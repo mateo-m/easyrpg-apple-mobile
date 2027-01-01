@@ -224,6 +224,29 @@ $(eval $(call cmake_library,libxmp-lite,-DBUILD_STATIC=ON -DBUILD_SHARED=OFF))
 $(eval $(call source,speexdsp,speexdsp-1.2.1.tar.gz,8c777343e4a6399569c72abc38a95b24db56882c83dbdb6c6424a5f4aeb54d3d,$(call xiph,speex)))
 $(eval $(call configure_library,speexdsp,--disable-neon --disable-examples))
 
+# FluidSynth plays MIDI music with a sound font of the host. Its math header
+# is a second download. Only the library is built, because the command-line
+# program cannot be installed for iOS.
+$(eval $(call source,fluidsynth,v2.6.4.tar.gz,ee31ce876b17ab2d0e65f8f53269e99994e9b0621bf870dfdd1d2da750a10f9f,$(GITHUB)/FluidSynth/fluidsynth/archive/refs/tags))
+$(eval $(call source,gcem,012ae73c6d0a2cb09ffe86475f5c6fba3926e200.tar.gz,34ab0ee87a9eb26d3087fa9b49c2572ea8ee03db0c9705b83648301a3a3fc172,$(GITHUB)/kthohr/gcem/archive))
+FLUIDSYNTH_OFF := openmp signalsmith libsndfile aufile readline network ipv6 ladspa \
+	dbus systemd pulseaudio pipewire jack alsa oss portaudio sdl3 midishare \
+	coreaudio coremidi framework
+LIBRARIES += fluidsynth
+
+$(DONE)/fluidsynth: $(SRC)/fluidsynth/.extracted $(SRC)/gcem/.extracted
+	$(CMAKE) -S $(SRC)/fluidsynth -B $(BUILD)/fluidsynth $(CMAKE_ARGS) \
+		-DCMAKE_C_FLAGS="$(TARGET_FLAG)" -DCMAKE_CXX_FLAGS="$(TARGET_FLAG)" \
+		-DCMAKE_MACOSX_BUNDLE=OFF -DGCEM_INCLUDE_DIR=$(SRC)/gcem/include \
+		-DDEFAULT_SOUNDFONT= -Dosal=cpp11 -Denable-native-dls=ON -Denable-threads=ON \
+		$(patsubst %,-Denable-%=OFF,$(FLUIDSYNTH_OFF))
+	cmake --build $(BUILD)/fluidsynth -j $(JOBS) --target libfluidsynth
+	cmake --install $(BUILD)/fluidsynth --component fluidsynth_development
+	@# Its cmake package names the program too. Without the package, the
+	@# Player finds the library itself.
+	rm -rf $(LIBDIR)/cmake/fluidsynth
+	@mkdir -p $(dir $@) && touch $@
+
 # ICU. liblcf converts the text of a game from the code page of its
 # country with it. The converters are in the data, and
 # icu-data-filter.json keeps those and leaves the rest out.
@@ -306,7 +329,7 @@ player: $(SRC)/player/.patched $(DONE)/liblcf libraries
 		-DPLAYER_TARGET_PLATFORM=host -DPLAYER_HOST_SOURCE_DIR=$(ROOT)/src \
 		-DPLAYER_ENABLE_TESTS=OFF \
 		-DPLAYER_WITH_HARFBUZZ=OFF -DPLAYER_WITH_LHASA=OFF \
-		-DPLAYER_WITH_NATIVE_MIDI=OFF -DPLAYER_WITH_FLUIDSYNTH=OFF \
+		-DPLAYER_WITH_NATIVE_MIDI=OFF -DPLAYER_WITH_FLUIDSYNTH=ON \
 		-DPLAYER_WITH_FLUIDLITE=OFF -DPLAYER_WITH_WILDMIDI=OFF \
 		-DPLAYER_WITH_LIBSNDFILE=OFF -DPLAYER_WITH_SAMPLERATE=OFF
 	cmake --build $(BUILD)/player -j $(JOBS)
@@ -329,7 +352,7 @@ CORE_ARCHIVES := $(addprefix $(LIBDIR)/, \
 	liblcf.a libicui18n.a libicuuc.a libicudata.a libexpat.a libinih.a \
 	libpng16.a libfreetype.a libpixman-1.a libfmt.a \
 	libvorbisfile.a libvorbis.a libopusfile.a libopus.a libogg.a \
-	libmpg123.a libxmp-lite.a libspeexdsp.a)
+	libmpg123.a libxmp-lite.a libspeexdsp.a libfluidsynth.a)
 
 core: player
 	@ruby $(ROOT)/tools/licenses.rb check $(notdir $(CORE_ARCHIVES))

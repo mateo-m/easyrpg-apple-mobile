@@ -26,8 +26,14 @@ typedef struct {
     // EasyRPG Player.
     const char *configDir;
     // The run-time package (RTP): the pictures and sounds that a game can
-    // use without a copy of its own. NULL when there is none.
+    // use without a copy of its own. It can be more than one folder with ':'
+    // between them, and then the first folder that has a file wins. NULL when
+    // there is none.
     const char *rtpDir;
+    // The sound font (.sf2 or .dls) that plays MIDI music. NULL plays it with
+    // the small synthesizer in the core, and so does a file that the core
+    // cannot read.
+    const char *soundFont;
 } EasyrpgGame;
 
 typedef struct {

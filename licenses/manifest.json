@@ -241,5 +241,23 @@
     "files": [
       "build/src/speexdsp/COPYING"
     ]
+  },
+  {
+    "name": "FluidSynth",
+    "license": "LGPL 2.1 or later",
+    "archives": [
+      "libfluidsynth.a"
+    ],
+    "files": [
+      "build/src/fluidsynth/LICENSE"
+    ]
+  },
+  {
+    "name": "GCE-Math",
+    "license": "Apache License 2.0",
+    "files": [
+      "build/src/gcem/NOTICE.txt",
+      "build/src/gcem/LICENSE"
+    ]
   }
 ]
