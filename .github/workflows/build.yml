@@ -13,6 +13,11 @@ on:
         description: A JSON list of the SDKs to build.
         required: true
         type: string
+      sanitizers:
+        description: A JSON list of the sanitizers to build each SDK with.
+        required: false
+        type: string
+        default: '[""]'
       keep:
         description: Keep out/ of each SDK as a workflow artifact.
         required: false
@@ -30,14 +35,16 @@ env:
 
 jobs:
   sdk:
-    name: ${{ matrix.sdk }}
+    name: ${{ matrix.sdk }} ${{ matrix.sanitizer }}
     runs-on: macos-26
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         sdk: ${{ fromJSON(inputs.sdks) }}
+        sanitizer: ${{ fromJSON(inputs.sanitizers) }}
     env:
+      VARIANT: ${{ matrix.sdk }}${{ matrix.sanitizer && '-' }}${{ matrix.sanitizer }}
       SAVE_CACHE: ${{ (github.event_name == 'push' && github.ref_type == 'branch') || github.event_name == 'workflow_dispatch' }}
       CCACHE: ccache
     steps:
@@ -69,11 +76,11 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: out
-          key: easyrpg-out-${{ matrix.sdk }}-${{ steps.inputs.outputs.hash }}
+          key: easyrpg-out-${{ env.VARIANT }}.${{ steps.inputs.outputs.hash }}
 
       - name: Fetch the sources
         if: steps.out.outputs.cache-hit != 'true'
-        run: git submodule update --init --depth 1 --jobs 3
+        run: git submodule update --init --depth 1 --jobs 3 sources
 
       - name: Check for launcher code
         run: scripts/check-no-host-code.sh
@@ -95,22 +102,30 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: easyrpg-ccache-${{ matrix.sdk }}-${{ steps.inputs.outputs.hash }}
-          restore-keys: easyrpg-ccache-${{ matrix.sdk }}-
+          key: easyrpg-ccache-${{ env.VARIANT }}.${{ steps.inputs.outputs.hash }}
+          restore-keys: easyrpg-ccache-${{ env.VARIANT }}.
 
       - name: Build
         if: steps.out.outputs.cache-hit != 'true'
         run: |
           ccache --zero-stats
-          make SDK=${{ matrix.sdk }}
+          make SDK=${{ matrix.sdk }} SANITIZE=${{ matrix.sanitizer }}
           ruby tools/licenses.rb write out/licenses.json
           ccache --show-stats
 
-      - name: Test damaged games
+      - name: Build the test host
         if: matrix.sdk == 'macosx'
         run: |
-          tools/test-host/build.sh
-          tools/test-host/test-damaged.sh
+          git submodule update --init --depth 1 tools/test-host/games
+          tools/test-host/build.sh ${{ matrix.sanitizer }}
+
+      - name: Test healthy games
+        if: matrix.sdk == 'macosx'
+        run: tools/test-host/test-games.sh "build/test-host${VARIANT#macosx}"
+
+      - name: Test damaged games
+        if: matrix.sdk == 'macosx'
+        run: tools/test-host/test-damaged.sh "build/test-host${VARIANT#macosx}"
 
       - name: Save the downloads
         if: env.SAVE_CACHE == 'true' && steps.out.outputs.cache-hit != 'true' && steps.downloads.outputs.cache-hit != 'true' && matrix.sdk == fromJSON(inputs.sdks)[0]
@@ -124,14 +139,14 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: easyrpg-ccache-${{ matrix.sdk }}-${{ steps.inputs.outputs.hash }}
+          key: easyrpg-ccache-${{ env.VARIANT }}.${{ steps.inputs.outputs.hash }}
 
       - name: Save the finished build
         if: env.SAVE_CACHE == 'true' && steps.out.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: out
-          key: easyrpg-out-${{ matrix.sdk }}-${{ steps.inputs.outputs.hash }}
+          key: easyrpg-out-${{ env.VARIANT }}.${{ steps.inputs.outputs.hash }}
 
       # An artifact does not keep the file modes, so the tar does.
       - name: Pack out/

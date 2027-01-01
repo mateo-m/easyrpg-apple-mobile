@@ -14,7 +14,7 @@ on:
         default: true
 
 # A tag pushed with its commit waits for the run on main, and then takes
-# the three builds from the cache that run saved.
+# the builds from the cache that run saved.
 # queue: max keeps every waiting run. Without it, a new run cancels the
 # one that waits.
 concurrency:
@@ -31,8 +31,14 @@ jobs:
       sdks: '["iphoneos", "iphonesimulator", "macosx"]'
       keep: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
 
+  sanitizers:
+    uses: ./.github/workflows/build.yml
+    with:
+      sdks: '["macosx"]'
+      sanitizers: '["address", "thread"]'
+
   package:
-    needs: build
+    needs: [build, sanitizers]
     if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
