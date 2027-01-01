@@ -96,18 +96,33 @@ check silent-music "Couldn't play BGM .*/m.mp3" "until Couldn't play BGM\n"
 
 # These games are not damaged. The title plays one note, and each sound font is
 # of another format. macOS has the DLS file.
+midi='MThd\000\000\000\006\000\000\000\001\000\140MTrk\000\000\000'
+note=$midi'\015\000\220\074\144\203\140\200\074\100\000\377\057\000'
 # music <name>
 music() {
     game "$1" "$database"'\026\007\037\004\001\001m\000\000'
-    printf 'MThd\000\000\000\006\000\000\000\001\000\140MTrk\000\000\000\015\000\220\074\144\203\140\200\074\100\000\377\057\000' \
-        >"$work/$1/Music/m.mid"
+    # shellcheck disable=SC2059
+    printf "$note" >"$work/$1/Music/m.mid"
 }
-plays='^\[sound\] [1-9]'
+# Without a note, the synthesizer gives samples of 1.
+plays='^\[sound\] [1-9][0-9][0-9]'
 falls_back='Fluidsynth: Could not load soundfont'
 music sf2-font
 font=$work/font.sf2
 perl tools/test-host/sound-font.pl >"$font"
 check sf2-font "$plays" "$title"'sound\n'
+
+# The music is one long rest, and the cursor plays the note. So two MIDI files
+# play at the same time, and only the second one has a sound. The core finds
+# the format of a sound in its bytes, but only looks for some extensions.
+game second-midi "$database"'\026\015\037\004\001\001m\000\051\004\001\001s\000\000'
+mkdir "$work/second-midi/Sound"
+# shellcheck disable=SC2059
+printf "$midi"'\005\377\177\377\057\000' >"$work/second-midi/Music/m.mid"
+# shellcheck disable=SC2059
+printf "$note" >"$work/second-midi/Sound/s.wav"
+check second-midi "$plays" "$title"'sound\nkey 81\nwait 2\nsound\n'
+
 music dls-font
 font=/System/Library/Components/CoreAudio.component/Contents/Resources/gs_instruments.dls
 check dls-font "$plays" "$title"'sound\n'

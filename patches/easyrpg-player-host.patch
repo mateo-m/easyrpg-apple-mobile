@@ -68,6 +68,20 @@
  #elif defined(__3DS__)
  #  include "platform/3ds/ui.h"
  #elif defined(__vita__)
+--- a/src/decoder_fluidsynth.cpp
++++ b/src/decoder_fluidsynth.cpp
+@@ -199,6 +199,11 @@
+ 	if (instances > 1) {
+ 		std::string error_message;
+ 		local_synth = create_synth(error_message);
++		// Each synth needs its own soundfont, or it is silent
++		if (local_synth && !load_default_sf(error_message, local_synth)) {
++			delete_fluid_synth(local_synth);
++			local_synth = nullptr;
++		}
+ 		if (!local_synth) {
+ 			// unlikely, the SF was already allocated once
+ 			Output::Debug("FluidSynth failed: {}", error_message);
 --- a/src/decoder_mpg123.cpp
 +++ b/src/decoder_mpg123.cpp
 @@ -104,7 +104,11 @@
