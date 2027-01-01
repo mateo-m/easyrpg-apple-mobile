@@ -68,38 +68,39 @@ check() {
 }
 
 runs='^\[wait\] [1-9][0-9]* pictures'
+title='until Resolution changed\nwait 1\n'
 new_game='press 40 Starting new game\nuntil Map0001.lmu\nwait 1\n'
 load_game='press 40 Loading Save\nuntil Map0001.lmu\nwait 1\n'
 
 game empty ''
-check empty '^\[ended\] This is not a valid RPG2000 database' 'wait 1\n'
+check empty '^\[ended\] This is not a valid RPG2000 database' 'until [ended]\n'
 game cut-off "$database"'\013\201\110\001\001\001\144abc'
-check cut-off "$runs" 'wait 1\n'
+check cut-off "$runs" "$title"
 game negative-count "$database"'\013\005\217\377\377\377\177'
-check negative-count "$runs" 'wait 1\n'
+check negative-count "$runs" "$title"
 game negative-header '\217\377\377\377\177LcfDataBase'
-check negative-header "$runs" 'wait 1\n'
+check negative-header "$runs" "$title"
 
 # The title plays a MIDI file that ends after the header of its track.
 game cut-music "$database"'\026\007\037\004\001\001m\000\000'
 printf 'MThd\000\000\000\006\000\000\000\001\000\140MTrk\000\000\000\100\000' >"$work/cut-music/Music/m.mid"
-check cut-music "$runs" 'wait 2\n'
+check cut-music "$runs" "$title"'wait 1\n'
 
 # The title plays an MP3 file that has a tag and no sound.
 game silent-music "$database"'\026\007\037\004\001\001m\000\000'
 printf 'ID3\003\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' >"$work/silent-music/Music/m.mp3"
-check silent-music "Couldn't play BGM .*/m.mp3" 'wait 2\n'
+check silent-music "Couldn't play BGM .*/m.mp3" "until Couldn't play BGM\n"
 
 game huge-screen "$database"
 printf 'WinW=20000\nWinH=20000\n' >>"$work/huge-screen/RPG_RT.ini"
-check huge-screen 'Screen size 20000x20000 is not supported' 'wait 1\n'
+check huge-screen 'Screen size 20000x20000 is not supported' 'until Screen size\n'
 
 game cut-map "$database" "$map"'\002\001\024\003\001\017\107\004\001\000\001\000'
-check cut-map '^\[ended\] Loading of Map Map0001.lmu failed' "$new_game"
+check cut-map '^\[ended\] Loading of Map Map0001.lmu failed' "$new_game"'until [ended]\n'
 
 # An event moves with a list of commands that is longer than the file.
 game cut-moves "$database" "$map"'\121\022\001\001\005\016\001\001\051\012\014\001\040\201\001\001\001\000\000\000\000'
-check cut-moves '^\[ended\] Loading of Map Map0001.lmu failed' "$new_game"
+check cut-moves '^\[ended\] Loading of Map Map0001.lmu failed' "$new_game"'until [ended]\n'
 
 # number <n>: the bytes of a number
 number() {
@@ -175,7 +176,7 @@ game huge-numbers "$database" "$(event "$(
     command 11110 0 $max 0 0 0 0 100 0 0 100 100 100 100 0 0
     command 11120 0 $max 0 0 0 0 100 0 0 100 100 100 100 0 0 0 0
 )")"
-check huge-numbers 'MovePicture: Picture id 2147483647 is too high' "$new_game"'wait 1\n'
+check huge-numbers 'MovePicture: Picture id 2147483647 is too high' "$new_game"'until MovePicture\n'
 
 # An event calls the hero as if it were an event, then runs commands that
 # have no parameters.
@@ -193,11 +194,11 @@ check teleport-loop "$runs" "$new_game"'wait 3\n'
 # Two taps of Down with no time between them go to the last line of the
 # title, which ends the game.
 game fast-taps "$database"
-check fast-taps '^\[ended\]' 'until Resolution changed\nwait 3\nkey 81\nkey 81\nwait 0.5\nkey 40\nuntil [ended]\n'
+check fast-taps '^\[ended\]' "$title"'wait 2\nkey 81\nkey 81\nwait 0.5\nkey 40\nuntil [ended]\n'
 
 # Shift skips the logo of the second game before its title exists.
 game second-start "$database"
-check second-start "$runs" "wait 1\nstop\nstart $work/second-start\nwait 0.2\ndown 225\nwait 1\nup 225\nwait 1\n"
+check second-start 'Starting new game' "${title}stop\nstart $work/second-start\nwait 0.2\ndown 225\nuntil Patch configuration\nwait 1\nup 225\npress 40 Starting new game\n"
 
 # Maps 2 and 3 are the parents of each other, and map 1 is in map 2.
 game parent-loop "$database" "$(event "$(command 12010 0 1 0 0 0 0)")"
@@ -236,17 +237,17 @@ maniac deep-expression "$(
     for parameter in 10220 0 0 25006 0 1 1 0 21 25000; do number $parameter; done
     repeat 25000 "$(number 404232216)"
 )"
-check deep-expression 'Expression has more than 1000 levels' "$new_game"'wait 1\n'
+check deep-expression 'Expression has more than 1000 levels' "$new_game"'until Expression has\n'
 
 # An event searches with 60000 groups inside each other.
 maniac deep-search "$(text_command 3020 0 "$(repeat 60000 '(')" 0 1 0 9 0 1 0)"
-check deep-search '^\[ended\] The game stopped because of an internal error' "$new_game"'wait 1\n'
+check deep-search '^\[ended\] The game stopped because of an internal error' "$new_game"'until [ended]\n'
 
 # An event reads the date of a save that has the day 1e300. The title does not
 # look for save 99, so its cursor stays on New Game.
 maniac wrong-date "$(command 3001 0 0 99 1 2 3 4 0 0 0 0 0 0)"
 printf '\013LcfSaveData\144\013\001\010\234\165\000\210\074\344\067\176\000\000' >"$work/wrong-date/Save99.lsd"
-check wrong-date 'has no valid date' "$new_game"'wait 1\n'
+check wrong-date 'has no valid date' "$new_game"'until has no valid date\n'
 
 # Two common events have the numbers 0 and 2147483647, not 1 and 2.
 game wrong-events "$database"'\031\012\002\000\000\207\377\377\377\177\000\000' "$(event '')"
@@ -256,7 +257,7 @@ check wrong-events "$runs" "$new_game"
 game no-start "$database"'\026\004\157\001\000\000'
 printf '[Game]\nEngine=rpg2k3e\n' >"$work/no-start/EasyRPG.ini"
 printf '\012LcfMapTree\001\000\000\001\000' >"$work/no-start/RPG_RT.lmt"
-check no-start '^\[ended\] The game has no start location set' 'wait 2\n'
+check no-start '^\[ended\] The game has no start location set' 'until [ended]\n'
 
 # damaged_save <name> <chunks>: a game with an actor and an event, and a save
 # where the hero stands on map 1. The title starts on Load, because there is a
@@ -335,7 +336,7 @@ done
 # The first pose of the hero shows battle animation 9, which does not exist.
 pose=$(chunk 4 '\001')$(chunk 5 '\011')
 battle lost-animation rpg2k3 '' "$(chunk 32 '\001\001'"$(chunk 10 '\001\001'"$pose"'\000')"'\000')"
-check lost-animation 'Invalid battle animation ID 9' "$fight"
+check lost-animation 'Invalid battle animation ID 9' "$fight"'until Invalid battle animation\n'
 
 # This game is not damaged. The hero starts with a cursed shield, and the game
 # stops in a battle.

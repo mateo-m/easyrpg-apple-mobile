@@ -125,7 +125,7 @@ int main(int argc, char** argv) {
 
 	EasyrpgCallbacks callbacks = {};
 	callbacks.frame = OnFrame;
-	callbacks.paused = [](int request, void*) { fprintf(stderr, "[paused %d]\n", request); };
+	callbacks.paused = [](int request, void*) { Log("[paused " + std::to_string(request) + "]"); };
 	callbacks.ended = [](const char* error, void*) { Log(std::string("[ended] ") + (error ? error : "no error")); };
 	callbacks.log = [](const char* line, void*) { Log(line); };
 
