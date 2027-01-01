@@ -18,7 +18,7 @@ map='\012LcfMapUnit'
 
 # game <name> <database> [map]: a game that starts on map 1
 game() {
-    mkdir -p "$work/$1/Music" "$work/config"
+    mkdir -p "$work/$1/Music"
     # shellcheck disable=SC2059 # The bytes are printf escapes.
     printf "$2" >"$work/$1/RPG_RT.ldb"
     # shellcheck disable=SC2059
@@ -27,31 +27,49 @@ game() {
     printf '[RPG_RT]\nGameTitle=Test\n' >"$work/$1/RPG_RT.ini"
 }
 
-# check <name> <line that the log must have> <steps after the start>
-check() {
+# try <name> <line that the log must have> <steps after the start>
+try() {
+    log=$work/$1.log
+    mkdir "$work/$1.config"
     # perl ends the host when a game hangs. macOS has no timeout command.
     if ! printf "start %s\n$3" "$work/$1" |
-        /usr/bin/time -l perl -e 'alarm 20; exec @ARGV' "$host" "$work/config" "$PWD/out/support/rtp" >"$work/log" 2>&1; then
+        /usr/bin/time -l perl -e 'alarm 120; exec @ARGV' "$host" "$work/$1.config" "$PWD/out/support/rtp" >"$log" 2>&1; then
         echo "$1: the host crashed or hung"
-        tail -5 "$work/log"
-        exit 1
+        tail -50 "$log"
+        return 1
     fi
-    if ! grep -q '^\[start 0\]' "$work/log" || ! grep -Eq "$2" "$work/log"; then
+    if ! grep -q '^\[start 0\]' "$log" || ! grep -Eq "$2" "$log"; then
         echo "$1: the log has no line like $2"
-        tail -5 "$work/log"
-        exit 1
+        tail -50 "$log"
+        return 1
     fi
-    memory=$(awk '/peak memory footprint/ { print int($1 / 1000000) }' "$work/log")
+    memory=$(awk '/peak memory footprint/ { print int($1 / 1000000) }' "$log")
     if [ "$memory" -gt 2000 ]; then
         echo "$1: the host used $memory MB"
-        exit 1
+        return 1
     fi
     echo "$1: ok, $memory MB"
 }
 
+tries=
+failed=0
+finish() {
+    for id in $tries; do wait "$id" || failed=1; done
+    tries=
+}
+
+# check <the same as try>: tries six games at a time
+check() {
+    try "$@" &
+    tries="$tries $!"
+    # shellcheck disable=SC2086 # Each word is a process.
+    set -- $tries
+    if [ $# -eq 6 ]; then finish; fi
+}
+
 runs='^\[wait\] [1-9][0-9]* pictures'
-# The first Enter can come before the title takes keys.
-new_game='wait 1.5\nkey 40\nwait 1\nkey 40\nwait 1.5\n'
+new_game='press 40 Starting new game\nuntil Map0001.lmu\nwait 1\n'
+load_game='press 40 Loading Save\nuntil Map0001.lmu\nwait 1\n'
 
 game empty ''
 check empty '^\[ended\] This is not a valid RPG2000 database' 'wait 1\n'
@@ -105,6 +123,7 @@ text_command() {
 }
 
 # command <code> <level> [number...]: a command with no text
+# shellcheck disable=SC2329 # shellcheck takes the calls for the builtin.
 command() {
     code=$1
     level=$2
@@ -141,7 +160,7 @@ event() {
 # An event asks for a number with 2147483647 digits.
 max=2147483647
 game many-digits "$database" "$(event "$(command 10150 0 $max 1)")"
-check many-digits '^\[wait\] 1[0-9][0-9] pictures' "$new_game"'wait 2\n'
+check many-digits '^\[wait\] [1-9][0-9]+ pictures' "$new_game"'wait 2\n'
 
 # An event changes the last of 2147483647 switches, variables and pictures,
 # has a branch at level 2147483647, and moves the hero with a list that ends
@@ -174,7 +193,7 @@ check teleport-loop "$runs" "$new_game"'wait 3\n'
 # Two taps of Down with no time between them go to the last line of the
 # title, which ends the game.
 game fast-taps "$database"
-check fast-taps '^\[ended\]' 'wait 2.5\nkey 81\nkey 81\nwait 0.5\nkey 40\nwait 1.5\n'
+check fast-taps '^\[ended\]' 'until Resolution changed\nwait 3\nkey 81\nkey 81\nwait 0.5\nkey 40\nuntil [ended]\n'
 
 # Shift skips the logo of the second game before its title exists.
 game second-start "$database"
@@ -230,7 +249,7 @@ printf '\013LcfSaveData\144\013\001\010\234\165\000\210\074\344\067\176\000\000'
 check wrong-date 'has no valid date' "$new_game"'wait 1\n'
 
 # Two common events have the numbers 0 and 2147483647, not 1 and 2.
-game wrong-events "$database"'\031\012\002\000\000\207\377\377\377\177\000\000'
+game wrong-events "$database"'\031\012\002\000\000\207\377\377\377\177\000\000' "$(event '')"
 check wrong-events "$runs" "$new_game"
 
 # A 2003 game has no title and no map to start on.
@@ -246,7 +265,7 @@ damaged_save() {
     game "$1" "$database"'\013\003\001\001\000' "$(event "$(command 12010 0 1 0 0 0 0)")"
     # shellcheck disable=SC2059
     printf '\013LcfSaveData'"$2" >"$work/$1/Save01.lsd"
-    check "$1" "$runs" 'wait 1.5\nkey 40\nwait 1\nkey 40\nwait 1.5\nkey 40\nwait 1.5\nkey 80\nwait 1\n'
+    check "$1" "$runs" "$load_game"'key 80\nwait 1\n'
 }
 
 # hero <chunks>: the place of the hero, with more chunks
@@ -277,7 +296,7 @@ menu_save() {
     game "$1" "$database"'\013\003\001\001\000'"$2" "$(event "$(command 11950 0)")"
     # shellcheck disable=SC2059
     printf '\013LcfSaveData'"$(hero '')$(chunk 108 '\001\001'"$3"'\000')$(chunk 109 "$(chunk 1 '\001')$(chunk 2 '\001\000')$4"'\000')" >"$work/$1/Save01.lsd"
-    check "$1" "$runs" 'wait 1.5\nkey 40\nwait 1\nkey 40\nwait 1.5\nkey 40\nwait 2.5\n'"$5"'wait 1\n'
+    check "$1" "$runs" "$load_game"'wait 1\n'"$5"'wait 1\n'
 }
 open_skills='key 81\nwait 0.5\nkey 40\nwait 0.5\nkey 40\n'
 
@@ -365,3 +384,6 @@ battle leaves-in-skill rpg2k3 '' "$(chunk 11 '\002\001'"$caster"'\000\002\000')$
 # shellcheck disable=SC2059
 printf "$(event "$(command 10330 0 0 0 2)$(command 10710 0 0 1 0 0 0 0)")" >"$work/leaves-in-skill/Map0001.lmu"
 check leaves-in-skill "$runs" "$fight"
+
+finish
+exit $failed

@@ -8,12 +8,15 @@
 //   down <usage>          up <usage>          mouse <x> <y> <0 or 1>
 //   speed <n>             pause               resume
 //   audio                 stop                shot <file.bmp>
-//   fps
+//   fps                   until <text>        press <usage> <text>
 //
-// "key" is a press and a release with no time between them.
+// "key" is a press and a release with no time between them. "until" waits for
+// a new log line that has the text. "press" does the same, and sends the key
+// once a second while it waits.
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
@@ -32,6 +35,44 @@ namespace {
 	int frame_width = 0;
 	int frame_height = 0;
 	std::atomic<int> frames{0};
+
+	std::mutex log_mutex;
+	std::condition_variable log_changed;
+	std::vector<std::string> log_lines;
+	// The number of lines that the steps have looked at.
+	size_t log_read = 0;
+
+	void Log(const std::string& line) {
+		fprintf(stderr, "%s\n", line.c_str());
+		{
+			std::lock_guard lock(log_mutex);
+			log_lines.push_back(line);
+		}
+		log_changed.notify_one();
+	}
+
+	bool FindNewLine(const std::string& text) {
+		while (log_read < log_lines.size()) {
+			if (log_lines[log_read++].find(text) != std::string::npos) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool WaitForLine(const std::string& text, int usage) {
+		for (int second = 0; second < 60; ++second) {
+			if (usage) {
+				easyrpg_inject_key(usage, 1);
+				easyrpg_inject_key(usage, 0);
+			}
+			std::unique_lock lock(log_mutex);
+			if (log_changed.wait_for(lock, std::chrono::seconds(1), [&text] { return FindNewLine(text); })) {
+				return true;
+			}
+		}
+		return false;
+	}
 
 	void OnFrame(const void* pixels, int width, int height, size_t bytes_per_row, void*) {
 		std::lock_guard lock(frame_mutex);
@@ -69,6 +110,13 @@ namespace {
 	}
 }
 
+// The names in the core are local, and so is its copy of the flag with which
+// AddressSanitizer registers the globals of a program only once. The globals of
+// the core are then there twice, which is not an error.
+extern "C" const char* __asan_default_options() {
+	return "detect_odr_violation=0";
+}
+
 int main(int argc, char** argv) {
 	if (argc != 3) {
 		fprintf(stderr, "usage: test-host <config folder> <rtp folder or \"\"> < steps\n");
@@ -78,11 +126,12 @@ int main(int argc, char** argv) {
 	EasyrpgCallbacks callbacks = {};
 	callbacks.frame = OnFrame;
 	callbacks.paused = [](int request, void*) { fprintf(stderr, "[paused %d]\n", request); };
-	callbacks.ended = [](const char* error, void*) { fprintf(stderr, "[ended] %s\n", error ? error : "no error"); };
-	callbacks.log = [](const char* line, void*) { fprintf(stderr, "%s\n", line); };
+	callbacks.ended = [](const char* error, void*) { Log(std::string("[ended] ") + (error ? error : "no error")); };
+	callbacks.log = [](const char* line, void*) { Log(line); };
 
+	int result = 0;
 	std::string line;
-	while (std::getline(std::cin, line)) {
+	while (result == 0 && std::getline(std::cin, line)) {
 		std::istringstream words(line);
 		std::string step;
 		words >> step;
@@ -105,6 +154,17 @@ int main(int argc, char** argv) {
 			}
 			if (step != "down") {
 				easyrpg_inject_key(usage, 0);
+			}
+		} else if (step == "until" || step == "press") {
+			int usage = 0;
+			if (step == "press") {
+				words >> usage;
+			}
+			std::string text;
+			std::getline(words >> std::ws, text);
+			if (!WaitForLine(text, usage)) {
+				fprintf(stderr, "no new log line has: %s\n", text.c_str());
+				result = 1;
 			}
 		} else if (step == "mouse") {
 			int x = 0, y = 0, pressed = 0;
@@ -131,9 +191,9 @@ int main(int argc, char** argv) {
 			fprintf(stderr, "[fps] %.1f\n", easyrpg_fps());
 		} else if (!step.empty() && step[0] != '#') {
 			fprintf(stderr, "unknown step: %s\n", step.c_str());
-			return 2;
+			result = 2;
 		}
 	}
 	easyrpg_stop();
-	return 0;
+	return result;
 }

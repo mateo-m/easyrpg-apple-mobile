@@ -7,3 +7,6 @@
 [submodule "sources/rtp"]
 	path = sources/rtp
 	url = https://github.com/EasyRPG/RTP.git
+[submodule "tools/test-host/games"]
+	path = tools/test-host/games
+	url = https://github.com/EasyRPG/TestGame.git

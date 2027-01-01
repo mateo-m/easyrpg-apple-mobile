@@ -6,7 +6,7 @@ Runs an RPG Maker 2000 or 2003 game on iOS and macOS. The core is [EasyRPG Playe
 
 Each release has `easyrpg-ios.tar.gz`:
 
-```
+```text
 MANIFEST
 licenses.json
 include/easyrpg_core.h
@@ -51,6 +51,13 @@ make SDK=macosx
 tools/test-host/build.sh
 printf 'start %s\nwait 3\nkey 40\nwait 2\nshot title.bmp\nstop\n' ~/Games/MyGame | build/test-host /tmp/easyrpg-config out/support/rtp
 ```
+
+Two scripts run games on it, and both fail when a game crashes or hangs:
+
+- `tools/test-host/test-games.sh` plays, saves and loads the 2000 and 2003 games of [EasyRPG's TestGame](https://github.com/EasyRPG/TestGame), which is a submodule.
+- `tools/test-host/test-damaged.sh` runs small games, most of them damaged.
+
+To run them with a sanitizer, build with `make SDK=macosx SANITIZE=address` (or `thread`) and `tools/test-host/build.sh address`. Then give `build/test-host-address` to a script. CI runs both scripts on the normal build and with both sanitizers.
 
 `scripts/check-no-host-code.sh` fails when the core names a launcher or asks the host for a function. A host sets each value through `easyrpg_core.h`.
 
