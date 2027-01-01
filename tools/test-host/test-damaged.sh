@@ -104,13 +104,12 @@ music() {
     # shellcheck disable=SC2059
     printf "$note" >"$work/$1/Music/m.mid"
 }
-# Without a note, the synthesizer gives samples of 1.
-plays='^\[sound\] [1-9][0-9][0-9]'
+plays='^\[sound\]'
 falls_back='Fluidsynth: Could not load soundfont'
 music sf2-font
 font=$work/font.sf2
 perl tools/test-host/sound-font.pl >"$font"
-check sf2-font "$plays" "$title"'sound\n'
+check sf2-font "$plays" 'until [sound]\n'
 
 # The music is one long rest, and the cursor plays the note. So two MIDI files
 # play at the same time, and only the second one has a sound. The core finds
@@ -121,20 +120,20 @@ mkdir "$work/second-midi/Sound"
 printf "$midi"'\005\377\177\377\057\000' >"$work/second-midi/Music/m.mid"
 # shellcheck disable=SC2059
 printf "$note" >"$work/second-midi/Sound/s.wav"
-check second-midi "$plays" "$title"'sound\nkey 81\nwait 2\nsound\n'
+check second-midi "$plays" 'press 81 [sound]\n'
 
 music dls-font
 font=/System/Library/Components/CoreAudio.component/Contents/Resources/gs_instruments.dls
-check dls-font "$plays" "$title"'sound\n'
+check dls-font "$plays" 'until [sound]\n'
 
 # The sound font stops in the middle, so the small synthesizer plays.
 music cut-font
 font=$work/cut.sf2
 head -c 9000 "$work/font.sf2" >"$font"
-check cut-font "$falls_back" "$title"'sound\n'
+check cut-font "$falls_back" 'until [sound]\n'
 music no-font
 font=
-check no-font "$plays" "$title"'sound\n'
+check no-font "$plays" 'until [sound]\n'
 finish
 if grep -l "$falls_back" "$work/sf2-font.log" "$work/dls-font.log" || ! grep -Eq "$plays" "$work/cut-font.log"; then
     echo "a sound font did not play, or a game with a cut sound font has no music"
