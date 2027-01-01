@@ -9,16 +9,23 @@
 //   speed <n>             pause               resume
 //   audio                 stop                shot <file.bmp>
 //   fps                   until <text>        press <usage> <text>
+//   sound
 //
 // "key" is a press and a release with no time between them. "until" waits for
 // a new log line that has the text. "press" does the same, and sends the key
-// once a second while it waits.
+// once a second while it waits. "sound" prints the loudest sample that the core
+// played since the last "sound", from 0 to 32768.
 
+#include <AudioToolbox/AudioToolbox.h>
+#include <dlfcn.h>
+
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <mutex>
@@ -35,6 +42,8 @@ namespace {
 	int frame_width = 0;
 	int frame_height = 0;
 	std::atomic<int> frames{0};
+
+	std::atomic<int> loudest{0};
 
 	std::mutex log_mutex;
 	std::condition_variable log_changed;
@@ -110,6 +119,22 @@ namespace {
 	}
 }
 
+// The linker takes this one for the core too, so the host sees each piece of
+// sound on its way to the system.
+extern "C" OSStatus AudioQueueEnqueueBuffer(AudioQueueRef queue, AudioQueueBufferRef buffer,
+		UInt32 packets, const AudioStreamPacketDescription* descriptions) {
+	static const auto enqueue = reinterpret_cast<decltype(&AudioQueueEnqueueBuffer)>(
+		dlsym(RTLD_NEXT, "AudioQueueEnqueueBuffer"));
+	const auto* samples = static_cast<const int16_t*>(buffer->mAudioData);
+	int peak = 0;
+	for (size_t i = 0; i < buffer->mAudioDataByteSize / sizeof(int16_t); ++i) {
+		peak = std::max(peak, std::abs(int{samples[i]}));
+	}
+	for (int before = loudest; before < peak && !loudest.compare_exchange_weak(before, peak);) {
+	}
+	return enqueue(queue, buffer, packets, descriptions);
+}
+
 // The names in the core are local, and so is its copy of the flag with which
 // AddressSanitizer registers the globals of a program only once. The globals of
 // the core are then there twice, which is not an error.
@@ -118,8 +143,8 @@ extern "C" const char* __asan_default_options() {
 }
 
 int main(int argc, char** argv) {
-	if (argc != 3) {
-		fprintf(stderr, "usage: test-host <config folder> <rtp folder or \"\"> < steps\n");
+	if (argc != 3 && argc != 4) {
+		fprintf(stderr, "usage: test-host <config folder> <rtp folder or \"\"> [sound font] < steps\n");
 		return 2;
 	}
 
@@ -138,7 +163,7 @@ int main(int argc, char** argv) {
 		if (step == "start") {
 			std::string folder;
 			std::getline(words >> std::ws, folder);
-			const EasyrpgGame game = {folder.c_str(), argv[1], *argv[2] ? argv[2] : nullptr};
+			const EasyrpgGame game = {folder.c_str(), argv[1], *argv[2] ? argv[2] : nullptr, argv[3]};
 			fprintf(stderr, "[start %d] %s\n", easyrpg_start(&game, &callbacks), folder.c_str());
 		} else if (step == "wait") {
 			double seconds = 0;
@@ -187,6 +212,8 @@ int main(int argc, char** argv) {
 			std::string path;
 			std::getline(words >> std::ws, path);
 			SaveBmp(path);
+		} else if (step == "sound") {
+			fprintf(stderr, "[sound] %d\n", loudest.exchange(0));
 		} else if (step == "fps") {
 			fprintf(stderr, "[fps] %.1f\n", easyrpg_fps());
 		} else if (!step.empty() && step[0] != '#') {

@@ -27,13 +27,16 @@ game() {
     printf '[RPG_RT]\nGameTitle=Test\n' >"$work/$1/RPG_RT.ini"
 }
 
+# The sound font that the host gives to the next games.
+font=
+
 # try <name> <line that the log must have> <steps after the start>
 try() {
     log=$work/$1.log
     mkdir "$work/$1.config"
     # perl ends the host when a game hangs. macOS has no timeout command.
     if ! printf "start %s\n$3" "$work/$1" |
-        /usr/bin/time -l perl -e 'alarm 120; exec @ARGV' "$host" "$work/$1.config" "$PWD/out/support/rtp" >"$log" 2>&1; then
+        /usr/bin/time -l perl -e 'alarm 120; exec @ARGV' "$host" "$work/$1.config" "$PWD/out/support/rtp" ${font:+"$font"} >"$log" 2>&1; then
         echo "$1: the host crashed or hung"
         tail -50 "$log"
         return 1
@@ -90,6 +93,38 @@ check cut-music "$runs" "$title"'wait 1\n'
 game silent-music "$database"'\026\007\037\004\001\001m\000\000'
 printf 'ID3\003\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' >"$work/silent-music/Music/m.mp3"
 check silent-music "Couldn't play BGM .*/m.mp3" "until Couldn't play BGM\n"
+
+# These games are not damaged. The title plays one note, and each sound font is
+# of another format. macOS has the DLS file.
+# music <name>
+music() {
+    game "$1" "$database"'\026\007\037\004\001\001m\000\000'
+    printf 'MThd\000\000\000\006\000\000\000\001\000\140MTrk\000\000\000\015\000\220\074\144\203\140\200\074\100\000\377\057\000' \
+        >"$work/$1/Music/m.mid"
+}
+plays='^\[sound\] [1-9]'
+falls_back='Fluidsynth: Could not load soundfont'
+music sf2-font
+font=$work/font.sf2
+perl tools/test-host/sound-font.pl >"$font"
+check sf2-font "$plays" "$title"'sound\n'
+music dls-font
+font=/System/Library/Components/CoreAudio.component/Contents/Resources/gs_instruments.dls
+check dls-font "$plays" "$title"'sound\n'
+
+# The sound font stops in the middle, so the small synthesizer plays.
+music cut-font
+font=$work/cut.sf2
+head -c 9000 "$work/font.sf2" >"$font"
+check cut-font "$falls_back" "$title"'sound\n'
+music no-font
+font=
+check no-font "$plays" "$title"'sound\n'
+finish
+if grep -l "$falls_back" "$work/sf2-font.log" "$work/dls-font.log" || ! grep -Eq "$plays" "$work/cut-font.log"; then
+    echo "a sound font did not play, or a game with a cut sound font has no music"
+    failed=1
+fi
 
 game huge-screen "$database"
 printf 'WinW=20000\nWinH=20000\n' >>"$work/huge-screen/RPG_RT.ini"

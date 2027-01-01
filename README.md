@@ -23,7 +23,9 @@ Link these next to the library:
 - `-lc++ -lz`
 - The frameworks AudioToolbox, CoreFoundation and Foundation.
 
-`support/rtp` is the [EasyRPG RTP](https://github.com/EasyRPG/RTP), a free replacement for some of the pictures and sounds of the RPG Maker run-time packages. Put the folder in the app and give its path to `easyrpg_start`, so a game that came without the package of its maker finds them. It does not replace every file of the original packages.
+`support/rtp` is the [EasyRPG RTP](https://github.com/EasyRPG/RTP), a free replacement for some of the pictures and sounds of the RPG Maker run-time packages. Put the folder in the app and give its path to `easyrpg_start`, so a game that came without the package of its maker finds them. It does not replace every file of the original packages. If you have an original package too, give both folders with `:` between them, the original one first.
+
+MIDI music plays on a small synthesizer in the core. Give `easyrpg_start` a sound font (`.sf2` or `.dls`) to play it with [FluidSynth](https://www.fluidsynth.org/) instead. A game that has a file `easyrpg.soundfont` uses that one when you give none.
 
 `licenses.json` lists the license notice of each library in the core, as `name`, `license` and `text`. Show the notices in the app. `tools/licenses.rb` writes the file from `licenses/manifest.json` and the source trees. The build fails when a linked archive has no entry in the manifest.
 
@@ -55,7 +57,7 @@ printf 'start %s\nwait 3\nkey 40\nwait 2\nshot title.bmp\nstop\n' ~/Games/MyGame
 Two scripts run games on it, and both fail when a game crashes or hangs:
 
 - `tools/test-host/test-games.sh` plays, saves and loads the 2000 and 2003 games of [EasyRPG's TestGame](https://github.com/EasyRPG/TestGame), which is a submodule.
-- `tools/test-host/test-damaged.sh` runs small games, most of them damaged.
+- `tools/test-host/test-damaged.sh` runs small games, most of them damaged. Some play music with a sound font, which the test checks in the samples that the core gives to the system.
 
 To run them with a sanitizer, build with `make SDK=macosx SANITIZE=address` (or `thread`) and `tools/test-host/build.sh address`. Then give `build/test-host-address` to a script. CI runs both scripts on the normal build and with both sanitizers.
 

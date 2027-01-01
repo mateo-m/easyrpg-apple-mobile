@@ -395,6 +395,8 @@ int easyrpg_start(const EasyrpgGame* game, const EasyrpgCallbacks* host_callback
 
 	arguments = {"easyrpg-player", "--project-path", game->gameDir, "--config-path", game->configDir,
 		"--rtp-path", game->rtpDir ? game->rtpDir : "",
+		// Always there, because the settings file can hold an older path.
+		"--soundfont", game->soundFont ? game->soundFont : "",
 		// The log goes to the callback.
 		"--log-file", "/dev/null"};
 	callbacks = *host_callbacks;
