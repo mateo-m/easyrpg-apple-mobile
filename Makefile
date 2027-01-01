@@ -5,8 +5,13 @@
 #
 # The results go to out/$(SDK)/libeasyrpg.a and out/support/rtp.
 # README.md says how a host links them.
+#
+# SANITIZE=address or SANITIZE=thread adds that sanitizer, for the tests. The
+# library then goes to out/$(SDK)-$(SANITIZE).
 
 SDK ?= iphonesimulator
+SANITIZE ?=
+VARIANT := $(SDK)$(addprefix -,$(SANITIZE))
 ARCH := arm64
 
 ifeq ($(SDK),iphonesimulator)
@@ -27,6 +32,7 @@ CMAKE_SYSTEM := Darwin
 else
 $(error SDK must be iphoneos, iphonesimulator or macosx)
 endif
+TARGET_FLAG += $(addprefix -fsanitize=,$(SANITIZE))
 
 ROOT := $(CURDIR)
 SYSROOT := $(shell xcrun --sdk $(SDK) --show-sdk-path)
@@ -35,7 +41,7 @@ DOWNLOADS := $(ROOT)/downloads
 SOURCES := $(ROOT)/sources
 # The source trees, which every SDK shares and no build writes to.
 SRC := $(ROOT)/build/src
-BUILD := $(ROOT)/build/$(SDK)
+BUILD := $(ROOT)/build/$(VARIANT)
 PREFIX := $(BUILD)/prefix
 LIBDIR := $(PREFIX)/lib
 # An empty file for each library that is in PREFIX.
@@ -54,7 +60,8 @@ RANLIB := $(shell xcrun --sdk $(SDK) -f ranlib)
 LD := $(shell xcrun --sdk $(SDK) -f ld)
 TARGETFLAGS := -isysroot $(SYSROOT) $(TARGET_FLAG)
 CFLAGS := $(TARGETFLAGS) -O2
-CURL := curl -fL --retry 5 --retry-all-errors --retry-delay 10
+CURL := curl -fL --retry 5 --retry-all-errors --retry-delay 10 \
+	--connect-timeout 20 --speed-limit 1000 --speed-time 30
 
 CONFIGURE_ENV := \
 	PKG_CONFIG_LIBDIR=$(LIBDIR)/pkgconfig \
@@ -90,14 +97,17 @@ CMAKE := PKG_CONFIG_LIBDIR=$(LIBDIR)/pkgconfig cmake -G Ninja
 all: core support
 
 # ---------------------------------------------------------------------
-# The libraries. $(call source,<name>,<file>,<sha256>,<folder URL>) gives
-# build/src/<name>, which depends on the archive in downloads/.
+# The libraries. $(call source,<name>,<file>,<sha256>,<folder URLs>) gives
+# build/src/<name>, which depends on the archive in downloads/. The archive
+# comes from the first URL that has the right file.
 # ---------------------------------------------------------------------
 define source
 $(DOWNLOADS)/$(2):
 	@mkdir -p $$(dir $$@)
-	$$(CURL) -o $$@.part $(4)/$(2)
-	mv $$@.part $$@
+	for url in $(4); do \
+		$$(CURL) -o $$@.part $$$$url/$(2) && \
+			echo "$(3)  $$@.part" | shasum -a 256 -c && mv $$@.part $$@ && exit 0; \
+	done; echo "error: no site has the right $(2)"; exit 1
 
 $(SRC)/$(1)/.extracted: $(DOWNLOADS)/$(2)
 	echo "$(3)  $$<" | shasum -a 256 -c
@@ -169,15 +179,16 @@ $(BUILD)/meson-cross.ini: $(ROOT)/Makefile
 		"endian = 'little'" > $@
 
 GITHUB := https://github.com
-XIPH := https://downloads.xiph.org/releases
+# $(call xiph,<folder>)
+xiph = https://downloads.xiph.org/releases/$(1) https://ftp.osuosl.org/pub/xiph/releases/$(1)
 
-$(eval $(call source,libpng,libpng-1.6.59.tar.xz,d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389,https://download.sourceforge.net/libpng))
+$(eval $(call source,libpng,libpng-1.6.59.tar.xz,d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389,https://download.sourceforge.net/libpng https://distfiles.macports.org/libpng))
 $(eval $(call cmake_library,libpng,-DPNG_SHARED=OFF -DPNG_TOOLS=OFF -DPNG_TESTS=OFF -DPNG_FRAMEWORK=OFF))
 
-$(eval $(call source,freetype,freetype-2.15.0.tar.xz,93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5,https://download.savannah.gnu.org/releases/freetype))
+$(eval $(call source,freetype,freetype-2.15.0.tar.xz,93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5,https://download.savannah.gnu.org/releases/freetype https://download.sourceforge.net/freetype))
 $(eval $(call cmake_library,freetype,-DFT_DISABLE_BZIP2=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_HVF=ON,libpng))
 
-$(eval $(call source,pixman,pixman-0.46.4.tar.gz,d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c,https://cairographics.org/releases))
+$(eval $(call source,pixman,pixman-0.46.4.tar.gz,d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c,https://cairographics.org/releases https://xorg.freedesktop.org/archive/individual/lib))
 $(eval $(call meson_library,pixman,-Dtests=disabled -Ddemos=disabled -Dlibpng=disabled -Dgtk=disabled -Dopenmp=disabled))
 
 $(eval $(call source,expat,expat-2.11.0.tar.bz2,e4fad0deffe151dbb4ba23226211a4c607765bebfbe02772db3644a928482777,$(GITHUB)/libexpat/libexpat/releases/download/R_2_11_0))
@@ -192,25 +203,25 @@ $(eval $(call cmake_library,json,-DJSON_BuildTests=OFF))
 $(eval $(call source,fmt,fmt-12.2.1.zip,870a49acec5bcdab236aeea834ebd7f0b8548a7d8cea33c996b6873a37f2d50c,$(GITHUB)/fmtlib/fmt/releases/download/12.2.1))
 $(eval $(call cmake_library,fmt,-DFMT_DOC=OFF -DFMT_TEST=OFF))
 
-$(eval $(call source,libogg,libogg-1.3.6.tar.xz,5c8253428e181840cd20d41f3ca16557a9cc04bad4a3d04cce84808677fa1061,$(XIPH)/ogg))
+$(eval $(call source,libogg,libogg-1.3.6.tar.xz,5c8253428e181840cd20d41f3ca16557a9cc04bad4a3d04cce84808677fa1061,$(call xiph,ogg)))
 $(eval $(call cmake_library,libogg,-DBUILD_TESTING=OFF -DINSTALL_DOCS=OFF))
 
-$(eval $(call source,libvorbis,libvorbis-1.3.7.tar.xz,b33cc4934322bcbf6efcbacf49e3ca01aadbea4114ec9589d1b1e9d20f72954b,$(XIPH)/vorbis))
+$(eval $(call source,libvorbis,libvorbis-1.3.7.tar.xz,b33cc4934322bcbf6efcbacf49e3ca01aadbea4114ec9589d1b1e9d20f72954b,$(call xiph,vorbis)))
 $(eval $(call cmake_library,libvorbis,,libogg))
 
-$(eval $(call source,opus,opus-1.6.1.tar.gz,6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1,$(XIPH)/opus))
+$(eval $(call source,opus,opus-1.6.1.tar.gz,6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1,$(call xiph,opus)))
 $(eval $(call cmake_library,opus,-DOPUS_DISABLE_INTRINSICS=ON))
 
 $(eval $(call source,opusfile,opusfile-0.12.tar.gz,118d8601c12dd6a44f52423e68ca9083cc9f2bfe72da7a8c1acb22a80ae3550b,$(GITHUB)/xiph/opusfile/releases/download/v0.12))
 $(eval $(call configure_library,opusfile,--disable-http --disable-examples --disable-doc,opus libogg))
 
-$(eval $(call source,mpg123,mpg123-1.34.1.tar.bz2,e96ff1978a60511fa2e23c06bcd056d81f57e2a11de7d3dcbbaca71975fcb0ad,https://www.mpg123.de/download))
+$(eval $(call source,mpg123,mpg123-1.34.1.tar.bz2,e96ff1978a60511fa2e23c06bcd056d81f57e2a11de7d3dcbbaca71975fcb0ad,https://www.mpg123.de/download https://download.sourceforge.net/mpg123))
 $(eval $(call configure_library,mpg123,--with-cpu=generic --disable-int-quality --disable-components --enable-libmpg123))
 
 $(eval $(call source,libxmp-lite,libxmp-lite-4.7.4.tar.gz,d4b6108b6e8c7ecc106403bc4bab28fb46686867a7b5247567371ad557634c12,$(GITHUB)/libxmp/libxmp/releases/download/libxmp-4.7.4))
 $(eval $(call cmake_library,libxmp-lite,-DBUILD_STATIC=ON -DBUILD_SHARED=OFF))
 
-$(eval $(call source,speexdsp,speexdsp-1.2.1.tar.gz,8c777343e4a6399569c72abc38a95b24db56882c83dbdb6c6424a5f4aeb54d3d,$(XIPH)/speex))
+$(eval $(call source,speexdsp,speexdsp-1.2.1.tar.gz,8c777343e4a6399569c72abc38a95b24db56882c83dbdb6c6424a5f4aeb54d3d,$(call xiph,speex)))
 $(eval $(call configure_library,speexdsp,--disable-neon --disable-examples))
 
 # ICU. liblcf converts the text of a game from the code page of its
@@ -309,7 +320,7 @@ player: $(SRC)/player/.patched $(DONE)/liblcf libraries
 # ---------------------------------------------------------------------
 MERGE := $(BUILD)/merge
 EXPORTS := $(MERGE)/exports.txt
-CORE_LIB := $(OUT)/$(SDK)/libeasyrpg.a
+CORE_LIB := $(OUT)/$(VARIANT)/libeasyrpg.a
 LD_R := $(LD) -r -arch $(ARCH) \
 	-platform_version $(LD_PLATFORM) $(MINIMUM_REQUIRED) $(SDK_VERSION) -syslibroot $(SYSROOT) \
 	-exported_symbols_list $(EXPORTS)
