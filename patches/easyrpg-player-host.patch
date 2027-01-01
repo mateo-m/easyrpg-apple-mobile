@@ -1799,6 +1799,36 @@
  					} else if (action->GetWeaponData()->ranged_target == lcf::rpg::Item::Target_center) {
  						std::vector<Game_Battler*> enemies;
  						Main_Data::game_enemyparty->GetActiveBattlers(enemies);
+@@ -2541,7 +2545,7 @@
+ 
+ Scene_Battle_Rpg2k3::BattleActionReturn Scene_Battle_Rpg2k3::ProcessBattleActionExecute(Game_BattleAlgorithm::AlgorithmBase* action) {
+ 	if (!action->IsCurrentTargetValid()) {
+-		if (action->GetCBAMovement() != lcf::rpg::BattlerAnimationItemSkill::Movement_none) {
++		if (cba_action) {
+ 			SetBattleActionState(BattleActionState_CBAInit);
+ 		} else {
+ 			SetBattleActionState(BattleActionState_PostAction);
+@@ -2985,7 +2989,7 @@
+ 		}
+ 	}
+ 
+-	if (cba_action->GetCBAMovement() != lcf::rpg::BattlerAnimationItemSkill::Movement_none) {
++	if (sprite && cba_action->GetCBAMovement() != lcf::rpg::BattlerAnimationItemSkill::Movement_none) {
+ 		sprite->SetAfterimageAmount(cba_action->GetCBAAfterimage() == lcf::rpg::BattlerAnimationItemSkill::Afterimage_add ? 3 : 0);
+ 	}
+ }
+--- a/src/scene_battle_rpg2k3.h
++++ b/src/scene_battle_rpg2k3.h
+@@ -244,7 +244,8 @@
+ 	void CBAInit();
+ 	void CBAMove();
+ 
+-	Game_BattleAlgorithm::AlgorithmBase* cba_action;
++	// Set while a hero is away from their place.
++	Game_BattleAlgorithm::AlgorithmBase* cba_action = nullptr;
+ 	bool cba_direction_back = false;
+ 	int cba_move_frame = 0;
+ 	Point cba_start_pos;
 --- a/src/scene_file.cpp
 +++ b/src/scene_file.cpp
 @@ -47,7 +47,7 @@

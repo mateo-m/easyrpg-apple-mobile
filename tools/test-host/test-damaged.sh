@@ -341,3 +341,27 @@ battle no-hero rpg2k3 '' "$(chunk 18 '\001\001\000')"
 # shellcheck disable=SC2059
 printf "$(event "$(command 10330 0 1 0 1)$(command 10710 0 0 1 0 0 1 0 2 0 0 0)")" >"$work/no-hero/Map0001.lmu"
 check no-hero "$runs" "$new_game"'wait 4\n'
+
+# This game is not damaged. The hero has two weapons, and steps forward only for
+# the second one, which ends the battle.
+sword=$(chunk 3 '\001')
+step=$(chunk 5 '\001')
+battle step-second rpg2k3 "$strong$(chunk 21 '\001')$(chunk 23 '\001')$(chunk 51 '\001\000\002\000\000\000\000\000\000\000')" \
+    "$(chunk 13 '\002\001'"$sword"'\000\002'"$sword$(chunk 70 '\001\001'"$step"'\000')"'\000')$(chunk 14 '\001\001'"$weak"'\000')$(chunk 32 '\001\001'"$poses"'\000')"
+check step-second "$runs" "$new_game"'wait 6\n'
+
+# This game is not damaged. The hero steps forward and uses a skill that turns on
+# a switch, and then an event of the battle removes the hero.
+skill=$(chunk 8 '\003')$(chunk 19 '\001')$(chunk 50 '\001\001'"$step"'\000')
+caster=$strong$(chunk 63 '\001\001\000')$(chunk 80 '\001\000\000\000')
+leave=$(command 10330 0 1 0 1)'\000\000\000\000'
+# shellcheck disable=SC2059
+page=$(chunk 2 "$(chunk 1 '\001\000')"'\000')$(chunk 11 "$(number "$(printf "$leave" | wc -c)")")$(chunk 12 "$leave")
+battle leaves-in-skill rpg2k3 '' "$(chunk 11 '\002\001'"$caster"'\000\002\000')$(chunk 12 '\001\001'"$skill"'\000')$(
+    chunk 14 '\001\001'"$(chunk 4 "$(number 9999)")$weak"'\000'
+)$(chunk 15 '\001\001'"$(chunk 2 "$members")$(chunk 11 '\001\001'"$page"'\000')"'\000')$(chunk 29 "$(
+    chunk 10 '\001\001'"$(chunk 2 '\001')"'\000'
+)"'\000')$(chunk 32 '\001\001'"$poses"'\000')"
+# shellcheck disable=SC2059
+printf "$(event "$(command 10330 0 0 0 2)$(command 10710 0 0 1 0 0 0 0)")" >"$work/leaves-in-skill/Map0001.lmu"
+check leaves-in-skill "$runs" "$fight"
